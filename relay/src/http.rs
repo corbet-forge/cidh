@@ -58,8 +58,7 @@ pub fn read_request<S: Read>(stream: S) -> std::io::Result<Option<Request>> {
     };
     let (method, path) = (method.to_string(), path.to_string());
     let mut headers = Vec::new();
-    loop {
-        let Some(h) = read_line(&mut r)? else { break };
+    while let Some(h) = read_line(&mut r)? {
         if h.is_empty() {
             break;
         }
@@ -81,11 +80,12 @@ pub fn read_request<S: Read>(stream: S) -> std::io::Result<Option<Request>> {
         raw.parse::<i64>().ok()
     };
     let mut body = Vec::new();
-    if let Some(n) = length {
-        if n > 0 && n <= MAX {
-            body.resize(n as usize, 0);
-            r.read_exact(&mut body)?;
-        }
+    if let Some(n) = length
+        && n > 0
+        && n <= MAX
+    {
+        body.resize(n as usize, 0);
+        r.read_exact(&mut body)?;
     }
     Ok(Some(Request {
         line: line.clone(),

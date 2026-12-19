@@ -106,10 +106,11 @@ pub fn active_jobs(list: &Value, cj: &str, also: &str) -> Vec<String> {
             .pointer("/status/active")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
-        if (owned || labelled) && active > 0.0 {
-            if let Some(name) = item.pointer("/metadata/name") {
-                out.push(plain(name));
-            }
+        if (owned || labelled)
+            && active > 0.0
+            && let Some(name) = item.pointer("/metadata/name")
+        {
+            out.push(plain(name));
         }
     }
     out
@@ -144,17 +145,16 @@ pub fn job_body(cronjob: &Value, cj: &str, envname: &str, value: &str) -> Value 
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .map(|t| t.entry("spec").or_insert_with(|| json!({})));
-        if let Some(Value::Object(pod)) = template_spec {
-            if let Value::Array(containers) = pod.entry("containers").or_insert_with(|| json!([])) {
-                if containers.is_empty() {
-                    containers.push(json!({}));
-                }
-                if let Value::Object(first) = &mut containers[0] {
-                    let env = first.entry("env").or_insert_with(|| json!([]));
-                    if let Value::Array(env) = env {
-                        env.push(json!({"name": envname, "value": value}));
-                    }
-                }
+        if let Some(Value::Object(pod)) = template_spec
+            && let Value::Array(containers) = pod.entry("containers").or_insert_with(|| json!([]))
+        {
+            if containers.is_empty() {
+                containers.push(json!({}));
+            }
+            if let Value::Object(first) = &mut containers[0]
+                && let Value::Array(env) = first.entry("env").or_insert_with(|| json!([]))
+            {
+                env.push(json!({"name": envname, "value": value}));
             }
         }
     }

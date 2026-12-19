@@ -90,10 +90,8 @@ impl Call<'_> {
         anonymous: bool,
     ) -> (String, Vec<u8>) {
         let mut req = Request::new(method, url);
-        if !anonymous {
-            if let Some(t) = self.token {
-                req = req.header("Authorization", format!("token {t}"));
-            }
+        if !anonymous && let Some(t) = self.token {
+            req = req.header("Authorization", format!("token {t}"));
         }
         if let Some(d) = data {
             // `jq -n ... > file` wrote the JSON pretty-printed with a final newline, and curl sent the file as it was.

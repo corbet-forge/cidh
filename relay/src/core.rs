@@ -310,17 +310,18 @@ impl Relay {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if !cfg.from_prefix.is_empty() && web.starts_with(&cfg.from_prefix) {
-            if let Some(repo) = payload.get_mut("repository").and_then(Value::as_object_mut) {
-                repo.insert(
-                    "html_url".into(),
-                    Value::String(format!(
-                        "{}{}",
-                        cfg.to_prefix,
-                        &web[cfg.from_prefix.len()..]
-                    )),
-                );
-            }
+        if !cfg.from_prefix.is_empty()
+            && web.starts_with(&cfg.from_prefix)
+            && let Some(repo) = payload.get_mut("repository").and_then(Value::as_object_mut)
+        {
+            repo.insert(
+                "html_url".into(),
+                Value::String(format!(
+                    "{}{}",
+                    cfg.to_prefix,
+                    &web[cfg.from_prefix.len()..]
+                )),
+            );
         }
         let out = pyjson::dumps(&payload);
         let signature = self.sign(&out);

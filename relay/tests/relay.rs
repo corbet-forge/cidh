@@ -47,9 +47,12 @@ impl Lines {
 }
 
 /// The fake Kubernetes API that plays source-controller: every poke is a fetch, and what the fetch reads decides the revision.
+/// `reads(n, commit)`: the commit the n-th fetch of this commit's push reads, or None to keep the revision.
+type Reads = Box<dyn Fn(usize, &str) -> Option<String> + Send + Sync>;
+
 struct FakeKube {
     state: Mutex<KubeState>,
-    reads: Box<dyn Fn(usize, &str) -> Option<String> + Send + Sync>,
+    reads: Reads,
     get_code: u16,
 }
 
