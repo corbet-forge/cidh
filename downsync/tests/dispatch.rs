@@ -98,6 +98,10 @@ fn go(fake: &Fake, with_token: bool, args: &[&str]) -> Ran {
     let cfg = Config {
         catalog: dir.join("catalog.json"),
         api: API.into(),
+        forge_hosts: vec![
+            "https://git.example/".to_string(),
+            "https://forge.example/".to_string(),
+        ],
         credentials: dir.clone(),
         workflow: "upstream-sync.yml".into(),
     };
@@ -157,8 +161,8 @@ fn t1_the_matching_downstream_is_dispatched_with_the_exact_commit() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
-        ok(decl("https://git.corbet.ch/someone/else.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
+        ok(decl("https://git.example/someone/else.git")),
         (404, String::new()),
     );
     f.route("POST", &dispatch_url("example-org/example-app"), 204, "");
@@ -203,7 +207,7 @@ fn t2_other_spellings_of_the_upstream_still_match() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://FORGE.corbet.ch/Example-Org/Example-CLI/")),
+        ok(decl("https://FORGE.example/Example-Org/Example-CLI/")),
         ok(decl("https://github.com/example-org/example-cli.git")),
         ok(r#"{"schema_version": 1}"#.into()),
     );
@@ -233,7 +237,7 @@ fn t3_a_downstream_without_the_workflow_yet_is_logged_and_not_repeated() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -254,7 +258,7 @@ fn t4_any_other_dispatch_failure_is_logged_and_never_retried() {
         let mut f = Fake::default();
         base(
             &mut f,
-            ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+            ok(decl("https://git.example/example-org/example-cli.git")),
             (404, String::new()),
             (404, String::new()),
         );
@@ -282,7 +286,7 @@ fn t5_an_event_of_a_repository_nobody_follows_dispatches_nothing() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -339,8 +343,8 @@ fn t9_a_release_resolves_the_tag_anonymously_and_dispatches_the_commit() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
-        ok(decl("https://git.corbet.ch/someone/else.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
+        ok(decl("https://git.example/someone/else.git")),
         (404, String::new()),
     );
     f.route(
@@ -390,7 +394,7 @@ fn t10_a_private_upstream_falls_back_to_the_token() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -423,7 +427,7 @@ fn t11_an_unreadable_tag_or_one_without_a_commit_dispatches_nothing() {
         let mut f = Fake::default();
         base(
             &mut f,
-            ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+            ok(decl("https://git.example/example-org/example-cli.git")),
             (404, String::new()),
             (404, String::new()),
         );
@@ -457,7 +461,7 @@ fn t12_a_release_nobody_follows_asks_for_no_tag() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
+        ok(decl("https://git.example/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -512,4 +516,59 @@ fn the_dispatch_body_keeps_the_old_key_order() {
     // jq wrote {"ref":...,"inputs":...}; a program that reads the body does not care, the proof compares bytes
     let v: Value = serde_json::json!({"ref": "main", "inputs": {"upstream_commit": SHA}});
     assert!(v.to_string().starts_with(r#"{"ref":"main","inputs""#));
+}
+
+const BIN: &str = env!("CARGO_BIN_EXE_cidh-downsync");
+
+#[test]
+fn dispatch_without_an_api_refuses_before_any_request() {
+    let dir = temp("no-api");
+    let out = std::process::Command::new(BIN)
+        .args([
+            "dispatch",
+            "example-org/example-cli",
+            SHA,
+            "ci.yml",
+            "main",
+            "success",
+        ])
+        .env("DOWNSYNC_DOWNSTREAMS", dir.join("catalog.json"))
+        .env_remove("DOWNSYNC_API")
+        .env(
+            "DOWNSYNC_FORGE_HOSTS",
+            "https://git.example/,https://forge.example/",
+        )
+        .env("CREDENTIALS_DIRECTORY", &dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "DOWNSYNC_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default\n"
+    );
+}
+
+#[test]
+fn dispatch_without_forge_hosts_refuses_before_any_request() {
+    let dir = temp("no-hosts");
+    let out = std::process::Command::new(BIN)
+        .args([
+            "dispatch",
+            "example-org/example-cli",
+            SHA,
+            "ci.yml",
+            "main",
+            "success",
+        ])
+        .env("DOWNSYNC_DOWNSTREAMS", dir.join("catalog.json"))
+        .env("DOWNSYNC_API", "https://forge.example/api/v1")
+        .env_remove("DOWNSYNC_FORGE_HOSTS")
+        .env("CREDENTIALS_DIRECTORY", &dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default\n"
+    );
 }

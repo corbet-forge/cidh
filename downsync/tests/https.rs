@@ -22,6 +22,10 @@ fn run(url: &str, ca: &std::path::Path, dir: &std::path::Path) -> (i32, String) 
         .args(["dispatch", "up/stream", "v1.0.0"])
         .env("DOWNSYNC_DOWNSTREAMS", dir.join("catalog.json"))
         .env("DOWNSYNC_API", format!("{url}/api/v1"))
+        .env(
+            "DOWNSYNC_FORGE_HOSTS",
+            "https://git.example/,https://forge.example/",
+        )
         .env("CREDENTIALS_DIRECTORY", dir)
         .env("SSL_CERT_FILE", ca)
         .output()
@@ -53,7 +57,7 @@ fn a_release_fan_out_runs_over_https_with_the_trusted_ca_only() {
             {
                 return (
                     200,
-                    r#"{"schema_version": 1, "upstream": {"remote": "upstream", "branch": "main", "url": "https://git.corbet.ch/up/stream.git"}}"#.into(),
+                    r#"{"schema_version": 1, "upstream": {"remote": "upstream", "branch": "main", "url": "https://git.example/up/stream.git"}}"#.into(),
                 );
             }
             if r.path.ends_with("/repos/up/stream/tags/v1.0.0") {

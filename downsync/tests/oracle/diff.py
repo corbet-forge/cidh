@@ -50,7 +50,7 @@ def run_side(side, args, routes, anon, token=True, mode="dispatch", extra_env=No
     cred = f"{d}/cred"; os.makedirs(cred)
     open(f"{d}/catalog.json", "w").write(json.dumps({"downstreams": [JC, FOL, UNR]}))
     if token: open(f"{cred}/dispatch_token", "w").write(TOKEN)
-    env = {**os.environ, "DOWNSYNC_API": forge.base + "/api/v1", "DOWNSYNC_DOWNSTREAMS": f"{d}/catalog.json", "CREDENTIALS_DIRECTORY": cred, "DOWNSYNC_WEBHOOK_SECRET": "x"}
+    env = {**os.environ, "DOWNSYNC_API": forge.base + "/api/v1", "DOWNSYNC_FORGE_HOSTS": "https://git.corbet.ch/,https://forge.corbet.ch/", "DOWNSYNC_DOWNSTREAMS": f"{d}/catalog.json", "CREDENTIALS_DIRECTORY": cred, "DOWNSYNC_WEBHOOK_SECRET": "x"}
     cmd = ["bash", old_dispatch, *args] if side == "old" else [binary, "dispatch", *args]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
     sub = lambda s: s.replace(forge.base, "BASE").replace(d, "D")
@@ -140,7 +140,7 @@ def wrapper(name, which, args, live, state_token=False, ssh_rc=0):
             cmd = ["/bin/sh", f"{d}/{which}_old.sh", *args]
         else:
             env.update({"DOWNSYNC_HOOKS": f"{d}/hooks", "DOWNSYNC_HOOKS_CREDENTIALS": f"{d}/cred", "DOWNSYNC_STATE": f"{d}/state", "DOWNSYNC_WORK": f"{d}/work",
-                        "DOWNSYNC_SHM": f"{d}/shm", "DOWNSYNC_FORGE_API": forge.base + "/api/v1",
+                        "DOWNSYNC_SHM": f"{d}/shm", "DOWNSYNC_FORGE_API": forge.base + "/api/v1", "DOWNSYNC_FORGE_HOSTS": "https://git.corbet.ch/,https://forge.corbet.ch/",
                         "DOWNSYNC_CATALOG_REPO": "example-org/example-config", "DOWNSYNC_HANDOFF_TARGET": "user@release.example"})
             cmd = [binary, which, *args]
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)

@@ -1,6 +1,7 @@
 //! `cidh-events record KIND [OWNER/REPO]`: the command of cfrg-serve's `/hooks/replicate`, `/hooks/rebasered`,
-//! `/hooks/ciswitch` and `/hooks/store`. It only RECORDS the event: one key in the ConfigMap
-//! `forge-bridge/eventjobs` (a JSON merge patch). Keys: `store` (value: the time of the last event), and
+//! `/hooks/ciswitch` and `/hooks/store`. It only RECORDS the event: one key in the ConfigMap named by
+//! `CIDH_EVENTS_CONFIGMAP` in `CIDH_EVENTS_NAMESPACE` (for example forge-bridge/eventjobs; a JSON merge patch).
+//! Keys: `store` (value: the time of the last event), and
 //! `<kind>.<16 hex of sha256(OWNER/REPO)>` for replicate, rebasered and ciswitch (value: OWNER/REPO).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,6 +10,7 @@ use serde_json::json;
 
 use crate::kube::Kube;
 use crate::names::{key_for, utc_stamp, valid_repo};
+use crate::settings::Settings;
 
 pub const USAGE: &str =
     "usage: cidh-events record store | cidh-events record replicate|rebasered|ciswitch OWNER/REPO";
@@ -45,7 +47,7 @@ pub fn key_and_value(args: &[String], now_secs: u64) -> Result<(String, String),
 }
 
 /// Record the event; the line for stdout on success.
-pub fn record(kube: &Kube, args: &[String]) -> Result<String, Failure> {
+pub fn record(kube: &Kube, settings: &Settings, args: &[String]) -> Result<String, Failure> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -54,7 +56,10 @@ pub fn record(kube: &Kube, args: &[String]) -> Result<String, Failure> {
     let body = json!({"data": {key.clone(): value}}).to_string();
     kube.send_json(
         "PATCH",
-        "/api/v1/namespaces/forge-bridge/configmaps/eventjobs",
+        &format!(
+            "/api/v1/namespaces/{}/configmaps/{}",
+            settings.namespace, settings.configmap
+        ),
         "application/merge-patch+json",
         &body,
         Some(Duration::from_secs(30)),

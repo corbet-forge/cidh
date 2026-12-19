@@ -27,6 +27,8 @@ pub struct Paths {
     pub shm: PathBuf,
     /// The forge's API base.
     pub api: String,
+    /// `DOWNSYNC_FORGE_HOSTS`: the primary forge's URL prefixes, each ending in `/`.
+    pub forge_hosts: Vec<String>,
     /// `owner/repo` holding `configs/ci/downsync.json`, the live catalog.
     pub catalog_repo: String,
     /// The user and address of the release host.
@@ -47,13 +49,28 @@ impl Paths {
             state: var("DOWNSYNC_STATE", "/state/downsync-enroll").into(),
             work: var("DOWNSYNC_WORK", "/work").into(),
             shm: var("DOWNSYNC_SHM", "/dev/shm").into(),
-            api: var("DOWNSYNC_FORGE_API", "https://forge.corbet.ch/api/v1"),
+            api: var("DOWNSYNC_FORGE_API", ""),
+            forge_hosts: crate::dispatch::Config::forge_hosts_from(
+                &std::env::var("DOWNSYNC_FORGE_HOSTS").unwrap_or_default(),
+            ),
             catalog_repo: var("DOWNSYNC_CATALOG_REPO", ""),
             target: var("DOWNSYNC_HANDOFF_TARGET", ""),
         }
     }
 
     pub fn require(&self, handoff: bool) -> Result<(), String> {
+        if self.api.is_empty() {
+            return Err(
+                "DOWNSYNC_FORGE_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default"
+                    .into(),
+            );
+        }
+        if self.forge_hosts.is_empty() {
+            return Err(
+                "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default"
+                    .into(),
+            );
+        }
         if self.catalog_repo.is_empty() {
             return Err(
                 "DOWNSYNC_CATALOG_REPO: names the repository (owner/repo) of the live catalog; there is no default"
@@ -193,6 +210,7 @@ pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> 
     let cfg = Config {
         catalog,
         api: paths.api.clone(),
+        forge_hosts: paths.forge_hosts.clone(),
         credentials,
         workflow: std::env::var("DOWNSYNC_WORKFLOW")
             .ok()

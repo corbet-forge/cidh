@@ -28,6 +28,8 @@ pub struct Config {
     pub catalog: PathBuf,
     /// `DOWNSYNC_API`: the Forgejo API base.
     pub api: String,
+    /// `DOWNSYNC_FORGE_HOSTS`: the primary forge's URL prefixes, each ending in `/`.
+    pub forge_hosts: Vec<String>,
     /// `CREDENTIALS_DIRECTORY`: holds `dispatch_token`.
     pub credentials: PathBuf,
     /// `DOWNSYNC_WORKFLOW`: the workflow file to dispatch.
@@ -35,18 +37,47 @@ pub struct Config {
 }
 
 impl Config {
+    /// `DOWNSYNC_FORGE_HOSTS` split on commas, entries trimmed, empty entries dropped, a `/` appended where missing.
+    pub fn forge_hosts_from(value: &str) -> Vec<String> {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(|e| {
+                if e.ends_with('/') {
+                    e.to_string()
+                } else {
+                    format!("{e}/")
+                }
+            })
+            .collect()
+    }
+
     pub fn from_env() -> Result<Config, String> {
         let catalog = std::env::var("DOWNSYNC_DOWNSTREAMS").map_err(|_| {
             "DOWNSYNC_DOWNSTREAMS: DOWNSYNC_DOWNSTREAMS names the catalog file".to_string()
         })?;
+        let api = std::env::var("DOWNSYNC_API")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                "DOWNSYNC_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default"
+                    .to_string()
+            })?;
+        let forge_hosts =
+            Self::forge_hosts_from(&std::env::var("DOWNSYNC_FORGE_HOSTS").unwrap_or_default());
+        if forge_hosts.is_empty() {
+            return Err(
+                "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default"
+                    .to_string(),
+            );
+        }
         let credentials = std::env::var("CREDENTIALS_DIRECTORY")
             .map_err(|_| "CREDENTIALS_DIRECTORY: no credentials directory".to_string())?;
         Ok(Config {
             catalog: catalog.into(),
-            api: std::env::var("DOWNSYNC_API")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "https://forge.corbet.ch/api/v1".into()),
+            api,
+            forge_hosts,
             credentials: credentials.into(),
             workflow: std::env::var("DOWNSYNC_WORKFLOW")
                 .ok()
@@ -230,7 +261,7 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
                     .filter(|u| !matches!(u, Value::Null | Value::Bool(false)))
                     .map(plain)
             })
-            .map(|u| names::normalise(&u))
+            .map(|u| names::normalise(&u, &cfg.forge_hosts))
             .unwrap_or_default();
         if upstream.is_empty() {
             o.log(&format!(

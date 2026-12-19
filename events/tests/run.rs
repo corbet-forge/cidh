@@ -95,6 +95,9 @@ fn run(tag: &str, end: &'static str, also: Option<&str>, args: &[&str]) -> Outco
     let mut cmd = Command::new(BIN);
     cmd.arg("run")
         .args(args)
+        .env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
+        .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
+        .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
         .env("JOB_RUN_API", &f.url)
         .env("JOB_RUN_SA_DIR", &sa);
     match also {
@@ -137,7 +140,7 @@ fn run_starts_one_job_from_the_template_and_waits_for_the_running_one() {
     assert_eq!(body["metadata"]["generateName"], "tmpl-");
     assert_eq!(
         body["metadata"]["labels"],
-        json!({"app": "x", "corbet.ch/template": "tmpl"})
+        json!({"app": "x", "example.org/template": "tmpl"})
     );
     assert_eq!(
         body["metadata"]["annotations"]["cronjob.kubernetes.io/instantiate"],
@@ -237,6 +240,9 @@ fn a_watch_that_delivers_nothing_ten_times_ends_as_gone() {
     });
     let o = Command::new(BIN)
         .args(["run", "ns", "tmpl"])
+        .env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
+        .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
+        .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
         .env("JOB_RUN_API", &f.url)
         .env("JOB_RUN_SA_DIR", sa_dir("refused"))
         .env("JOB_RUN_WATCH_PAUSE_MS", "1")

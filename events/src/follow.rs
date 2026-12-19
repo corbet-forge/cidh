@@ -1,5 +1,6 @@
-//! `cidh-events follow KIND NAMESPACE CRONJOB [ENV [VALUE]]`: one container of the Deployment `eventjobs`. It waits
-//! for the keys of KIND in the ConfigMap `forge-bridge/eventjobs` (written by `record`), takes them (removes exactly
+//! `cidh-events follow KIND NAMESPACE CRONJOB [ENV [VALUE]]`: one container of the Deployment (for example
+//! `eventjobs`). It waits for the keys of KIND in the ConfigMap named by `CIDH_EVENTS_CONFIGMAP` in
+//! `CIDH_EVENTS_NAMESPACE` (for example forge-bridge/eventjobs; written by `record`), takes them (removes exactly
 //! those keys), then starts ONE Job from the CronJob template NAMESPACE/CRONJOB and waits for its end (`run`).
 //! ENV: VALUE when given (store: STORE_PREFIXES=packages); else the repositories of the taken `KIND.*` keys,
 //! space-separated, each checked again: the Job acts ONLY on those.
@@ -16,9 +17,9 @@ use serde_json::{Value, json};
 use crate::kube::{Kube, lines};
 use crate::names::valid_repo;
 use crate::run::plain;
+use crate::settings::Settings;
 
 pub const USAGE: &str = "usage: cidh-events follow KIND NAMESPACE CRONJOB [ENV [VALUE]]";
-const CM: &str = "/api/v1/namespaces/forge-bridge/configmaps";
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// How one Job run is started: a program called with `NAMESPACE CRONJOB [ENV VALUE]`.
@@ -116,6 +117,7 @@ pub fn repositories(taken: &[Entry], kind: &str) -> (String, usize) {
 
 pub struct Follow<'a> {
     pub kube: &'a Kube,
+    pub settings: &'a Settings,
     pub runner: Runner,
     /// A watch that ends sooner than this with no event at all is a failure (the kubelet's back-off restarts us).
     pub guard: Duration,
@@ -124,7 +126,10 @@ pub struct Follow<'a> {
 impl Follow<'_> {
     /// The loop. It returns only with the exit code of a failure (the old script never ended otherwise).
     pub fn follow(&self, kind: &str, ns: &str, cj: &str, envname: &str, fixed: &str) -> i32 {
-        println!("eventjobs: {kind} -> {ns}/{cj}, following forge-bridge/eventjobs");
+        println!(
+            "eventjobs: {kind} -> {ns}/{cj}, following {}/{}",
+            self.settings.namespace, self.settings.configmap
+        );
         loop {
             match self.step(kind, ns, cj, envname, fixed) {
                 Ok(None) => {}
@@ -147,7 +152,8 @@ impl Follow<'_> {
         fixed: &str,
     ) -> Result<Option<i32>, String> {
         let kube = self.kube;
-        let obj = kube.get_json(&format!("{CM}/eventjobs"), Some(MINUTE))?;
+        let cm = format!("/api/v1/namespaces/{}/configmaps", self.settings.namespace);
+        let obj = kube.get_json(&format!("{cm}/{}", self.settings.configmap), Some(MINUTE))?;
         let taken = mine(&obj, kind);
         if taken.is_empty() {
             let rv = obj
@@ -155,7 +161,8 @@ impl Follow<'_> {
                 .map(plain)
                 .unwrap_or_else(|| "null".into());
             let path = format!(
-                "{CM}?watch=1&fieldSelector=metadata.name%3Deventjobs&resourceVersion={rv}&timeoutSeconds=1800"
+                "{cm}?watch=1&fieldSelector=metadata.name%3D{}&resourceVersion={rv}&timeoutSeconds=1800",
+                self.settings.configmap
             );
             let started = Instant::now();
             let mut count = 0u64;
@@ -191,7 +198,7 @@ impl Follow<'_> {
             .collect();
         kube.send_json(
             "PATCH",
-            &format!("{CM}/eventjobs"),
+            &format!("{cm}/{}", self.settings.configmap),
             "application/json-patch+json",
             &Value::Array(ops).to_string(),
             Some(MINUTE),

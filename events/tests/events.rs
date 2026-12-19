@@ -93,14 +93,22 @@ fn fake(initial: Value) -> (support::Fake, Data) {
     (f, data)
 }
 
+fn settings(cmd: &mut Command) -> &mut Command {
+    cmd.env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
+        .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
+        .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
+}
+
 fn record(f: &support::Fake, sa: &PathBuf, args: &[&str]) -> Output {
-    Command::new(BIN)
-        .arg("record")
-        .args(args)
-        .env("EVENT_API", &f.url)
-        .env("EVENT_SA_DIR", sa)
-        .output()
-        .unwrap()
+    settings(
+        Command::new(BIN)
+            .arg("record")
+            .args(args)
+            .env("EVENT_API", &f.url)
+            .env("EVENT_SA_DIR", sa),
+    )
+    .output()
+    .unwrap()
 }
 
 fn keys(data: &Data) -> Vec<String> {
@@ -243,14 +251,16 @@ fn follow(f: &support::Fake, sa: &PathBuf, tag: &str, args: &[&str]) -> Run {
     )
     .unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let out = Command::new(BIN)
-        .arg("follow")
-        .args(args)
-        .env("EVENT_API", &f.url)
-        .env("EVENT_SA_DIR", sa)
-        .env("CIDH_EVENTS_JOB_RUN", &script)
-        .output()
-        .unwrap();
+    let out = settings(
+        Command::new(BIN)
+            .arg("follow")
+            .args(args)
+            .env("EVENT_API", &f.url)
+            .env("EVENT_SA_DIR", sa)
+            .env("CIDH_EVENTS_JOB_RUN", &script),
+    )
+    .output()
+    .unwrap();
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Run {
@@ -523,16 +533,18 @@ fn follow_runs_its_own_run_child_when_no_other_runner_is_named() {
         }
         (404, "{}".into())
     });
-    let out = Command::new(BIN)
-        .args(["follow", "replicate", "ns", "tmpl", "REPLICATE_ONLY"])
-        .env("EVENT_API", &f.url)
-        .env("EVENT_SA_DIR", &sa)
-        .env("JOB_RUN_API", &f.url)
-        .env("JOB_RUN_SA_DIR", &sa)
-        .env_remove("CIDH_EVENTS_JOB_RUN")
-        .env_remove("JOB_RUN_ALSO_WAIT")
-        .output()
-        .unwrap();
+    let out = settings(
+        Command::new(BIN)
+            .args(["follow", "replicate", "ns", "tmpl", "REPLICATE_ONLY"])
+            .env("EVENT_API", &f.url)
+            .env("EVENT_SA_DIR", &sa)
+            .env("JOB_RUN_API", &f.url)
+            .env("JOB_RUN_SA_DIR", &sa)
+            .env_remove("CIDH_EVENTS_JOB_RUN")
+            .env_remove("JOB_RUN_ALSO_WAIT"),
+    )
+    .output()
+    .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // the follower ends with 1 on the refused watch once the run is over
@@ -590,4 +602,67 @@ fn the_api_client_trusts_the_service_account_ca_and_only_that() {
     let out = record(&f, &sa2, &["replicate", "o/r"]);
     assert!(!out.status.success());
     assert!(data.lock().unwrap().is_empty());
+}
+
+#[test]
+fn record_without_a_namespace_refuses_before_any_request() {
+    let sa = sa_dir("no-namespace");
+    let (f, _) = fake(json!({}));
+    let out = Command::new(BIN)
+        .args(["record", "store"])
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", &sa)
+        .env_remove("CIDH_EVENTS_NAMESPACE")
+        .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
+        .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "CIDH_EVENTS_NAMESPACE: names the namespace holding the event ConfigMap; there is no default\n"
+    );
+    assert!(f.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn record_without_a_configmap_refuses_before_any_request() {
+    let sa = sa_dir("no-configmap");
+    let (f, _) = fake(json!({}));
+    let out = Command::new(BIN)
+        .args(["record", "store"])
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", &sa)
+        .env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
+        .env_remove("CIDH_EVENTS_CONFIGMAP")
+        .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "CIDH_EVENTS_CONFIGMAP: names the event ConfigMap; there is no default\n"
+    );
+    assert!(f.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn record_without_a_template_label_refuses_before_any_request() {
+    let sa = sa_dir("no-label");
+    let (f, _) = fake(json!({}));
+    let out = Command::new(BIN)
+        .args(["record", "store"])
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", &sa)
+        .env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
+        .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
+        .env_remove("CIDH_EVENTS_TEMPLATE_LABEL")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "CIDH_EVENTS_TEMPLATE_LABEL: names the label key that marks a Job's CronJob template; there is no default\n"
+    );
+    assert!(f.log.lock().unwrap().is_empty());
 }

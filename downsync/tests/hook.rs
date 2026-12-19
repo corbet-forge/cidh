@@ -36,6 +36,10 @@ fn paths(catalog_repo: &str, target: &str) -> Paths {
         work: dir.join("work"),
         shm: dir.join("shm"),
         api: "http://forge.invalid/api/v1".into(),
+        forge_hosts: vec![
+            "https://git.example/".into(),
+            "https://forge.example/".into(),
+        ],
         catalog_repo: catalog_repo.into(),
         target: target.into(),
     }
@@ -104,6 +108,74 @@ fn downsync_without_a_catalog_repo_refuses_before_any_request() {
     assert_eq!(
         err,
         "DOWNSYNC_CATALOG_REPO: names the repository (owner/repo) of the live catalog; there is no default\n"
+    );
+    assert!(fake.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn downsync_without_a_forge_api_refuses_before_any_request() {
+    let fake = Arc::new(Fake {
+        calls: Default::default(),
+    });
+    let t = transports(&fake);
+    let mut p = paths("example-org/example-config", "user@release.example");
+    p.api = String::new();
+    let args = vec![
+        "example-org/example-app".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+        "ci.yml".to_string(),
+        "main".to_string(),
+        "success".to_string(),
+    ];
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = hook::downsync(
+        &t,
+        &p,
+        &args,
+        &mut Out {
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    assert_eq!(status, 1);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(
+        err,
+        "DOWNSYNC_FORGE_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default\n"
+    );
+    assert!(fake.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn downsync_without_forge_hosts_refuses_before_any_request() {
+    let fake = Arc::new(Fake {
+        calls: Default::default(),
+    });
+    let t = transports(&fake);
+    let mut p = paths("example-org/example-config", "user@release.example");
+    p.forge_hosts = Vec::new();
+    let args = vec![
+        "example-org/example-app".to_string(),
+        "0123456789abcdef0123456789abcdef01234567".to_string(),
+        "ci.yml".to_string(),
+        "main".to_string(),
+        "success".to_string(),
+    ];
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = hook::downsync(
+        &t,
+        &p,
+        &args,
+        &mut Out {
+            out: &mut out,
+            err: &mut err,
+        },
+    );
+    assert_eq!(status, 1);
+    let err = String::from_utf8(err).unwrap();
+    assert_eq!(
+        err,
+        "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default\n"
     );
     assert!(fake.calls.lock().unwrap().is_empty());
 }

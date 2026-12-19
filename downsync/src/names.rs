@@ -30,13 +30,14 @@ pub fn tag(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'+' | b'-'))
 }
 
-/// An upstream clone URL as owner/repo of the primary forge, lower case; anything else stays as it is (the old script's
-/// `jq 'ascii_downcase | sub("^https://(git|forge)\\.corbet\\.ch/"; "") | sub("/+$"; "") | sub("\\.git$"; "")'`).
-pub fn normalise(url: &str) -> String {
+/// An upstream clone URL as owner/repo of the primary forge, lower case; anything else stays as it is. `hosts` are
+/// the primary forge's URL prefixes, each ending in `/`, compared in lower case: a matching prefix is dropped, then
+/// trailing slashes and a `.git` suffix.
+pub fn normalise(url: &str, hosts: &[String]) -> String {
     let lower = url.to_ascii_lowercase();
-    let rest = ["https://git.corbet.ch/", "https://forge.corbet.ch/"]
+    let rest = hosts
         .iter()
-        .find_map(|p| lower.strip_prefix(p))
+        .find_map(|p| lower.strip_prefix(&p.to_ascii_lowercase()))
         .unwrap_or(&lower);
     let rest = rest.trim_end_matches('/');
     rest.strip_suffix(".git").unwrap_or(rest).to_string()
@@ -66,18 +67,22 @@ mod tests {
 
     #[test]
     fn upstream_urls() {
+        let hosts = [
+            "https://git.example/".to_string(),
+            "https://forge.example/".to_string(),
+        ];
         assert_eq!(
-            normalise("https://git.corbet.ch/example-org/example-cli.git"),
+            normalise("https://git.example/example-org/example-cli.git", &hosts),
             "example-org/example-cli"
         );
         assert_eq!(
-            normalise("https://FORGE.corbet.ch/Example-Org/Example-CLI/"),
+            normalise("https://FORGE.example/Example-Org/Example-CLI/", &hosts),
             "example-org/example-cli"
         );
         assert_eq!(
-            normalise("https://github.com/example-org/example-cli.git"),
+            normalise("https://github.com/example-org/example-cli.git", &hosts),
             "https://github.com/example-org/example-cli"
         );
-        assert_eq!(normalise("https://git.corbet.ch/x/y.git/"), "x/y");
+        assert_eq!(normalise("https://git.example/x/y.git/", &hosts), "x/y");
     }
 }

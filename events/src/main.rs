@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use cidh_events::follow::{self, Follow, Runner};
 use cidh_events::kube::Kube;
+use cidh_events::settings::Settings;
 use cidh_events::{record, run};
 
 const USAGE: &str = "usage: cidh-events record|follow|run ARGS...";
@@ -32,6 +33,13 @@ fn cmd_record(args: &[String]) -> i32 {
         eprintln!("{}", f.message);
         return f.code;
     }
+    let settings = match Settings::from_env() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let kube = match Kube::from_env("EVENT_SA_DIR", "EVENT_API") {
         Ok(k) => k,
         Err(e) => {
@@ -39,7 +47,7 @@ fn cmd_record(args: &[String]) -> i32 {
             return 1;
         }
     };
-    match record::record(&kube, args) {
+    match record::record(&kube, &settings, args) {
         Ok(line) => {
             println!("{line}");
             0
@@ -66,6 +74,13 @@ fn cmd_follow(args: &[String]) -> i32 {
         eprintln!("eventjobs: unknown kind {kind}");
         return 2;
     }
+    let settings = match Settings::from_env() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let kube = match Kube::from_env("EVENT_SA_DIR", "EVENT_API") {
         Ok(k) => k,
         Err(e) => {
@@ -75,6 +90,7 @@ fn cmd_follow(args: &[String]) -> i32 {
     };
     Follow {
         kube: &kube,
+        settings: &settings,
         runner: Runner::from_env(),
         guard: Duration::from_secs(60),
     }
@@ -86,6 +102,13 @@ fn cmd_run(args: &[String]) -> i32 {
         eprintln!("{}", run::USAGE);
         return 2;
     }
+    let settings = match Settings::from_env() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
     let kube = match Kube::from_env("JOB_RUN_SA_DIR", "JOB_RUN_API") {
         Ok(k) => k,
         Err(e) => {
@@ -95,5 +118,5 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     let envname = args.get(2).map_or("", String::as_str);
     let value = args.get(3).map_or("", String::as_str);
-    run::run(&kube, &args[0], &args[1], envname, value)
+    run::run(&kube, &settings, &args[0], &args[1], envname, value)
 }

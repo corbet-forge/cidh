@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::kube::{Kube, lines};
+use crate::settings::Settings;
 
 pub const USAGE: &str = "usage: cidh-events run NAMESPACE CRONJOB [ENV VALUE]";
 const MINUTE: Duration = Duration::from_secs(60);
@@ -114,7 +115,7 @@ pub fn plain(v: &Value) -> String {
 }
 
 /// The names of the active Jobs whose owner is one of the CronJobs `cj` and `also`, or which carry their template label.
-pub fn active_jobs(list: &Value, cj: &str, also: &str) -> Vec<String> {
+pub fn active_jobs(list: &Value, cj: &str, also: &str, template_label: &str) -> Vec<String> {
     let mut names: Vec<&str> = also.split(' ').filter(|s| !s.is_empty()).collect();
     names.push(cj);
     let items = list.get("items").and_then(Value::as_array);
@@ -133,7 +134,7 @@ pub fn active_jobs(list: &Value, cj: &str, also: &str) -> Vec<String> {
             });
         let labelled = item
             .pointer("/metadata/labels")
-            .and_then(|l| l.get("corbet.ch/template"))
+            .and_then(|l| l.get(template_label))
             .and_then(Value::as_str)
             .is_some_and(|n| names.contains(&n));
         let active = item
@@ -151,14 +152,20 @@ pub fn active_jobs(list: &Value, cj: &str, also: &str) -> Vec<String> {
 }
 
 /// The Job to create from a CronJob object.
-pub fn job_body(cronjob: &Value, cj: &str, envname: &str, value: &str) -> Value {
+pub fn job_body(
+    cronjob: &Value,
+    cj: &str,
+    envname: &str,
+    value: &str,
+    template_label: &str,
+) -> Value {
     let template = cronjob.pointer("/spec/jobTemplate");
     let mut labels = template
         .and_then(|t| t.pointer("/metadata/labels"))
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    labels.insert("corbet.ch/template".into(), Value::String(cj.into()));
+    labels.insert(template_label.into(), Value::String(cj.into()));
 
     let mut spec = match template.and_then(|t| t.get("spec")) {
         Some(Value::Object(m)) => m.clone(),
@@ -206,8 +213,15 @@ pub fn job_body(cronjob: &Value, cj: &str, envname: &str, value: &str) -> Value 
 }
 
 /// Run one Job and wait for it; the exit code of the command (0 Complete, 1 otherwise).
-pub fn run(kube: &Kube, ns: &str, cj: &str, envname: &str, value: &str) -> i32 {
-    match run_inner(kube, ns, cj, envname, value) {
+pub fn run(
+    kube: &Kube,
+    settings: &Settings,
+    ns: &str,
+    cj: &str,
+    envname: &str,
+    value: &str,
+) -> i32 {
+    match run_inner(kube, settings, ns, cj, envname, value) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("{e}");
@@ -216,7 +230,14 @@ pub fn run(kube: &Kube, ns: &str, cj: &str, envname: &str, value: &str) -> i32 {
     }
 }
 
-fn run_inner(kube: &Kube, ns: &str, cj: &str, envname: &str, value: &str) -> Result<i32, String> {
+fn run_inner(
+    kube: &Kube,
+    settings: &Settings,
+    ns: &str,
+    cj: &str,
+    envname: &str,
+    value: &str,
+) -> Result<i32, String> {
     let jobs = format!("/apis/batch/v1/namespaces/{ns}/jobs");
     let also = std::env::var("JOB_RUN_ALSO_WAIT").unwrap_or_default();
     // A failed listing waits for nothing (the old script's `for ... in $(...)` did the same).
@@ -224,7 +245,7 @@ fn run_inner(kube: &Kube, ns: &str, cj: &str, envname: &str, value: &str) -> Res
         eprintln!("{e}");
         Value::Null
     });
-    for active in active_jobs(&list, cj, &also) {
+    for active in active_jobs(&list, cj, &also, &settings.template_label) {
         println!("job-run: waiting for the running {ns}/{active} first");
         wait_job(kube, ns, &active);
     }
@@ -233,7 +254,7 @@ fn run_inner(kube: &Kube, ns: &str, cj: &str, envname: &str, value: &str) -> Res
         &format!("/apis/batch/v1/namespaces/{ns}/cronjobs/{cj}"),
         Some(MINUTE),
     )?;
-    let body = job_body(&cronjob, cj, envname, value);
+    let body = job_body(&cronjob, cj, envname, value, &settings.template_label);
     let created = kube.send_json(
         "POST",
         &jobs,

@@ -4,6 +4,7 @@
 # event-record.sh, eventjobs.sh and job-run.sh. Both runs must be green.
 # usage: oracle.sh WORKLOADS_CHECKOUT CIDH_EVENTS_BINARY
 set -euo pipefail
+export CIDH_EVENTS_NAMESPACE=forge-bridge CIDH_EVENTS_CONFIGMAP=eventjobs CIDH_EVENTS_TEMPLATE_LABEL=corbet.ch/template
 workloads=$(cd "$1" && pwd) bin=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 old_hooks=$workloads/${HOOKS_SUBDIR:?HOOKS_SUBDIR names the hooks directory inside the workloads checkout}
 t=$(mktemp -d); trap 'rm -r -- "$t"' EXIT
