@@ -94,28 +94,28 @@ fn serve<S: Read + Write>(
     let _ = s.flush();
 }
 
-/// A throwaway CA and a server certificate for 127.0.0.1 signed by it, made with openssl in `dir`: the CA's PEM
-/// file (what a pod finds as `ca.crt`), the chain and the key of the server as PEM bytes.
+/// A throwaway CA and a server certificate for 127.0.0.1 signed by it, made in memory: the CA's PEM file written to
+/// `dir` (what a pod finds as `ca.crt`), the chain and the key of the server as PEM bytes.
 pub fn throwaway_ca(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, KeyUsagePurpose, SanType};
     std::fs::create_dir_all(dir).unwrap();
-    let sh = |script: &str| {
-        let s = std::process::Command::new("sh")
-            .arg("-ec")
-            .arg(script)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
-    };
-    sh("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=throwaway-ca \
-          -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.crt
-        openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost -keyout srv.key -out srv.csr
-        printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nbasicConstraints=CA:FALSE\n' > srv.ext
-        openssl x509 -req -in srv.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile srv.ext -out srv.crt");
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let srv_key = KeyPair::generate().unwrap();
+    let mut srv_params = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+    srv_params
+        .subject_alt_names
+        .push(SanType::IpAddress("127.0.0.1".parse().unwrap()));
+    let srv = srv_params.signed_by(&srv_key, &ca, &ca_key).unwrap();
+    let path = dir.join("ca.crt");
+    std::fs::write(&path, ca.pem()).unwrap();
     (
-        dir.join("ca.crt"),
-        std::fs::read(dir.join("srv.crt")).unwrap(),
-        std::fs::read(dir.join("srv.key")).unwrap(),
+        path,
+        srv.pem().into_bytes(),
+        srv_key.serialize_pem().into_bytes(),
     )
 }
 

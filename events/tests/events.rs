@@ -242,11 +242,7 @@ fn follow(f: &support::Fake, sa: &PathBuf, tag: &str, args: &[&str]) -> Run {
         format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n", runs.display()),
     )
     .unwrap();
-    std::process::Command::new("chmod")
-        .arg("+x")
-        .arg(&script)
-        .status()
-        .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let out = Command::new(BIN)
         .arg("follow")
         .args(args)
