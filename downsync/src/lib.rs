@@ -9,3 +9,4 @@
 pub mod dispatch;
 pub mod hook;
 pub mod names;
+pub mod required;

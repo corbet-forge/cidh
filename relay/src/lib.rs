@@ -10,6 +10,7 @@ pub mod core;
 pub mod flux;
 pub mod http;
 pub mod pyjson;
+pub mod required;
 pub mod tls;
 pub mod util;
 

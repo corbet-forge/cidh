@@ -6,7 +6,7 @@ use cidh_events::kube::Kube;
 use cidh_events::settings::Settings;
 use cidh_events::{record, run};
 
-const USAGE: &str = "usage: cidh-events record|follow|run ARGS...";
+const USAGE: &str = "usage: cidh-events record|follow|run ARGS... | settings --required [--json]";
 
 fn main() -> ExitCode {
     // The TLS provider is chosen per client (ring); nothing global to install.
@@ -16,6 +16,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let code = match cmd.as_str() {
+        "settings" => cidh_events::settings::settings_command(rest, USAGE),
         "record" => cmd_record(rest),
         "follow" => cmd_follow(rest),
         "run" => cmd_run(rest),

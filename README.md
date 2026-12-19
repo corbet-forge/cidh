@@ -17,4 +17,4 @@ The packages of this letter are the members of one Cargo workspace, each in a di
 
 Each package keeps its own licence files in its directory. CI is declared once, in `.ci/ccid.toml`.
 
-The deployment names and addresses have no default: `downsync` and `handoff` refuse to start without `DOWNSYNC_CATALOG_REPO` (and, for `handoff`, `DOWNSYNC_HANDOFF_TARGET`), the Forgejo API base without `DOWNSYNC_API` (`dispatch`) or `DOWNSYNC_FORGE_API` (the hooks), the primary forge's URL prefixes without `DOWNSYNC_FORGE_HOSTS`, and `events` refuses to start without `CIDH_EVENTS_NAMESPACE`, `CIDH_EVENTS_CONFIGMAP` or `CIDH_EVENTS_TEMPLATE_LABEL`.
+The deployment names and addresses have no default: `downsync` and `handoff` refuse to start without `DOWNSYNC_CATALOG_REPO` (and, for `handoff`, `DOWNSYNC_HANDOFF_TARGET`), the Forgejo API base without `DOWNSYNC_API` (`dispatch`) or `DOWNSYNC_FORGE_API` (the hooks), the primary forge's URL prefixes without `DOWNSYNC_FORGE_HOSTS`, and `events` refuses to start without `CIDH_EVENTS_NAMESPACE`, `CIDH_EVENTS_CONFIGMAP` or `CIDH_EVENTS_TEMPLATE_LABEL`. Each program's `settings --required` lists its required settings.

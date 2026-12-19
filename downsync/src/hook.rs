@@ -12,6 +12,7 @@ use std::sync::Arc;
 use cidf::http::{Http, Method, Request};
 
 use crate::dispatch::{self, Config, Out};
+use crate::required;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -37,9 +38,13 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Paths {
+        Self::from_lookup(&|n| std::env::var(n).ok())
+    }
+
+    /// `from_env` with the environment replaced by a lookup (a test needs no process environment).
+    pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Paths {
         let var = |name: &str, default: &str| {
-            std::env::var(name)
-                .ok()
+            get(name)
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| default.to_string())
         };
@@ -49,39 +54,31 @@ impl Paths {
             state: var("DOWNSYNC_STATE", "/state/downsync-enroll").into(),
             work: var("DOWNSYNC_WORK", "/work").into(),
             shm: var("DOWNSYNC_SHM", "/dev/shm").into(),
-            api: var("DOWNSYNC_FORGE_API", ""),
+            api: var(required::DOWNSYNC_FORGE_API.name, ""),
             forge_hosts: crate::dispatch::Config::forge_hosts_from(
-                &std::env::var("DOWNSYNC_FORGE_HOSTS").unwrap_or_default(),
+                &get(required::DOWNSYNC_FORGE_HOSTS.name).unwrap_or_default(),
             ),
-            catalog_repo: var("DOWNSYNC_CATALOG_REPO", ""),
-            target: var("DOWNSYNC_HANDOFF_TARGET", ""),
+            catalog_repo: var(required::DOWNSYNC_CATALOG_REPO.name, ""),
+            target: var(required::DOWNSYNC_HANDOFF_TARGET.name, ""),
         }
     }
 
     pub fn require(&self, handoff: bool) -> Result<(), String> {
         if self.api.is_empty() {
-            return Err(
-                "DOWNSYNC_FORGE_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default"
-                    .into(),
-            );
+            let r = &required::DOWNSYNC_FORGE_API;
+            return Err(format!("{}: {}", r.name, r.what));
         }
         if self.forge_hosts.is_empty() {
-            return Err(
-                "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default"
-                    .into(),
-            );
+            let r = &required::DOWNSYNC_FORGE_HOSTS;
+            return Err(format!("{}: {}", r.name, r.what));
         }
         if self.catalog_repo.is_empty() {
-            return Err(
-                "DOWNSYNC_CATALOG_REPO: names the repository (owner/repo) of the live catalog; there is no default"
-                    .into(),
-            );
+            let r = &required::DOWNSYNC_CATALOG_REPO;
+            return Err(format!("{}: {}", r.name, r.what));
         }
         if handoff && self.target.is_empty() {
-            return Err(
-                "DOWNSYNC_HANDOFF_TARGET: names the release host as user@address; there is no default"
-                    .into(),
-            );
+            let r = &required::DOWNSYNC_HANDOFF_TARGET;
+            return Err(format!("{}: {}", r.name, r.what));
         }
         Ok(())
     }

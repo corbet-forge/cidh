@@ -49,7 +49,16 @@ fn run() -> Result<(), String> {
     tls::serve(relay, listener, Some(server))
 }
 
+const USAGE: &str = "usage: cidh-relay | settings --required [--json]";
+
 fn main() -> ExitCode {
+    // The one subcommand: every other invocation starts the relay as before.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "settings") {
+        return ExitCode::from(
+            u8::try_from(relay::required::settings_command(&args[1..], USAGE)).unwrap_or(1),
+        );
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

@@ -17,6 +17,7 @@ use cidf::http::{Http, Method, Request};
 use serde_json::{Value, json};
 
 use crate::names;
+use crate::required;
 
 /// The transport sets this user agent (`Settings::user_agent`); the old script sent `corbet-downsync/1` with every call.
 pub const USER_AGENT: &str = "corbet-downsync/1";
@@ -54,33 +55,36 @@ impl Config {
     }
 
     pub fn from_env() -> Result<Config, String> {
-        let catalog = std::env::var("DOWNSYNC_DOWNSTREAMS").map_err(|_| {
-            "DOWNSYNC_DOWNSTREAMS: DOWNSYNC_DOWNSTREAMS names the catalog file".to_string()
-        })?;
-        let api = std::env::var("DOWNSYNC_API")
-            .ok()
+        Self::from_lookup(&|n| std::env::var(n).ok())
+    }
+
+    /// `from_env` with the environment replaced by a lookup (a test needs no process environment).
+    pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Config, String> {
+        let r = &required::DOWNSYNC_DOWNSTREAMS;
+        let catalog = get(r.name)
+            .ok_or_else(|| format!("{}: {}", required::DOWNSYNC_DOWNSTREAMS.name, r.what))?;
+        let r = &required::DOWNSYNC_API;
+        let api = get(r.name)
             .filter(|v| !v.is_empty())
-            .ok_or_else(|| {
-                "DOWNSYNC_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default"
-                    .to_string()
-            })?;
-        let forge_hosts =
-            Self::forge_hosts_from(&std::env::var("DOWNSYNC_FORGE_HOSTS").unwrap_or_default());
+            .ok_or_else(|| format!("{}: {}", required::DOWNSYNC_API.name, r.what))?;
+        let r = &required::DOWNSYNC_FORGE_HOSTS;
+        let forge_hosts = Self::forge_hosts_from(&get(r.name).unwrap_or_default());
         if forge_hosts.is_empty() {
-            return Err(
-                "DOWNSYNC_FORGE_HOSTS: names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default"
-                    .to_string(),
-            );
+            return Err(format!(
+                "{}: {}",
+                required::DOWNSYNC_FORGE_HOSTS.name,
+                r.what
+            ));
         }
-        let credentials = std::env::var("CREDENTIALS_DIRECTORY")
-            .map_err(|_| "CREDENTIALS_DIRECTORY: no credentials directory".to_string())?;
+        let r = &required::CREDENTIALS_DIRECTORY;
+        let credentials = get(r.name)
+            .ok_or_else(|| format!("{}: {}", required::CREDENTIALS_DIRECTORY.name, r.what))?;
         Ok(Config {
             catalog: catalog.into(),
             api,
             forge_hosts,
             credentials: credentials.into(),
-            workflow: std::env::var("DOWNSYNC_WORKFLOW")
-                .ok()
+            workflow: get("DOWNSYNC_WORKFLOW")
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "upstream-sync.yml".into()),
         })

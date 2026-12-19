@@ -6,7 +6,7 @@ use cidf::http::{Client, Redirects, Settings};
 use downsync::dispatch::{self, Config, Out, USER_AGENT};
 use downsync::hook::{self, Paths, Transports};
 
-const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG";
+const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | settings --required [--json]";
 
 fn client(secs: u64) -> Arc<Client> {
     Arc::new(Client::with(Settings {
@@ -29,6 +29,7 @@ fn main() -> ExitCode {
         err: &mut err,
     };
     let code = match cmd.as_str() {
+        "settings" => downsync::required::settings_command(rest, USAGE),
         "dispatch" => match Config::from_env() {
             Ok(cfg) => dispatch::run(&*client(20), &cfg, rest, &mut o),
             Err(e) => {
