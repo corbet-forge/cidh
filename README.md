@@ -12,5 +12,6 @@ The packages of this letter are the members of one Cargo workspace, each in a di
 |---|---|---|---|
 | `cidh-events` | library and binary | Forge events become Jobs: `record` an event in a ConfigMap, `follow` it, `run` one Job from a CronJob template | [`events/`](events/README.md) |
 | `cidh-relay` | library and binary | The webhook relay at home: the runner wake-up and the Flux poke with its confirmation | [`relay/`](relay/README.md) |
+| `cidh-downsync` | library and binary | The release and downstream hooks of the bridge: dispatch `upstream-sync` in the declared downstreams, hand a release to the release host | [`downsync/`](downsync/README.md) |
 
 Each package keeps its own licence files in its directory. CI is declared once, in `.ci/ccid.toml`.
