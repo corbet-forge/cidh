@@ -456,3 +456,142 @@ fn follow_messages_and_usage() {
         Some(2)
     );
 }
+
+/// The production path: `follow` starts its own `run` as a child (no `CIDH_EVENTS_JOB_RUN`), which creates one Job
+/// from the CronJob's template with the taken repositories and waits for it.
+#[test]
+fn follow_runs_its_own_run_child_when_no_other_runner_is_named() {
+    let sa = sa_dir("selfrun");
+    let key = format!("replicate.{}", h("o/r"));
+    let data: Data = Arc::new(Mutex::new(
+        json!({(key.clone()): "o/r"}).as_object().unwrap().clone(),
+    ));
+    let d = data.clone();
+    let posts = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let p = posts.clone();
+    let job = |state: &str| {
+        let cond = if state.is_empty() {
+            json!([])
+        } else {
+            json!([{"type": state, "status": "True"}])
+        };
+        json!({"metadata": {"name": "tmpl-abc", "resourceVersion": "9"}, "status": {"conditions": cond}})
+    };
+    let f = support::start(move |r| {
+        let path = r.path.as_str();
+        if path.contains("/configmaps") {
+            if r.method == "PATCH" {
+                let body: Value = serde_json::from_str(&r.body).unwrap();
+                let mut data = d.lock().unwrap();
+                for op in body.as_array().unwrap() {
+                    data.shift_remove(op["path"].as_str().unwrap().strip_prefix("/data/").unwrap());
+                }
+                return (200, "{}".into());
+            }
+            if path.contains("watch=1") {
+                return (403, "{}".into());
+            }
+            let data = d.lock().unwrap();
+            return (
+                200,
+                json!({"metadata": {"resourceVersion": "5"}, "data": *data}).to_string(),
+            );
+        }
+        if r.method == "POST" {
+            p.lock()
+                .unwrap()
+                .push(serde_json::from_str(&r.body).unwrap());
+            return (200, json!({"metadata": {"name": "tmpl-abc"}}).to_string());
+        }
+        if path.ends_with("/cronjobs/tmpl") {
+            return (
+                200,
+                json!({"spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "c"}]}}}}}})
+                    .to_string(),
+            );
+        }
+        if path.ends_with("/jobs") {
+            return (200, json!({"items": []}).to_string());
+        }
+        if path.contains("watch=1") {
+            return (
+                200,
+                format!(
+                    "{}\n",
+                    json!({"type": "MODIFIED", "object": job("Complete")})
+                ),
+            );
+        }
+        if path.ends_with("/jobs/tmpl-abc") {
+            return (200, job("").to_string());
+        }
+        (404, "{}".into())
+    });
+    let out = Command::new(BIN)
+        .args(["follow", "replicate", "ns", "tmpl", "REPLICATE_ONLY"])
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", &sa)
+        .env("JOB_RUN_API", &f.url)
+        .env("JOB_RUN_SA_DIR", &sa)
+        .env_remove("CIDH_EVENTS_JOB_RUN")
+        .env_remove("JOB_RUN_ALSO_WAIT")
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    // the follower ends with 1 on the refused watch once the run is over
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("job-run: ns/tmpl-abc Complete"), "{text}");
+    let posts = posts.lock().unwrap();
+    assert_eq!(posts.len(), 1, "{text}");
+    assert_eq!(
+        posts[0]["spec"]["template"]["spec"]["containers"][0]["env"],
+        json!([{"name": "REPLICATE_ONLY", "value": "o/r"}])
+    );
+    assert!(data.lock().unwrap().is_empty(), "key left");
+}
+
+/// The Kubernetes client over HTTPS with the pod's CA (`ca.crt` of the service account): a local TLS 1.3 server with
+/// a throwaway CA. The client takes a ConfigMap write and a read through it, and refuses a server of another CA.
+#[test]
+fn the_api_client_trusts_the_service_account_ca_and_only_that() {
+    let tmp = std::env::temp_dir().join(format!("cidh-events-tls-{}", std::process::id()));
+    let (ca, chain, key) = support::throwaway_ca(&tmp.join("a"));
+    let (other_ca, _, _) = support::throwaway_ca(&tmp.join("b"));
+    let (f, data) = {
+        let data: Data = Arc::new(Mutex::new(Map::new()));
+        let d = data.clone();
+        let f = support::start_tls(
+            move |r| {
+                if r.method == "PATCH" && r.header("Authorization") == Some("Bearer tok") {
+                    let body: Value = serde_json::from_str(&r.body).unwrap();
+                    for (k, v) in body["data"].as_object().unwrap() {
+                        d.lock().unwrap().insert(k.clone(), v.clone());
+                    }
+                    return (200, "{}".into());
+                }
+                (404, "{}".into())
+            },
+            &chain,
+            &key,
+        );
+        (f, data)
+    };
+    let sa = sa_dir("tls");
+    std::fs::copy(&ca, sa.join("ca.crt")).unwrap();
+    let out = record(&f, &sa, &["replicate", "o/r"]);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{text}");
+    assert_eq!(
+        keys(&data),
+        vec![format!("replicate.{}", h("o/r"))],
+        "{text}"
+    );
+    // a server whose certificate the pod's CA did not sign is refused: nothing is written
+    let sa2 = sa_dir("tls-other");
+    std::fs::copy(&other_ca, sa2.join("ca.crt")).unwrap();
+    data.lock().unwrap().clear();
+    let out = record(&f, &sa2, &["replicate", "o/r"]);
+    assert!(!out.status.success());
+    assert!(data.lock().unwrap().is_empty());
+}

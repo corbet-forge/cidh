@@ -210,3 +210,44 @@ fn run_usage_is_exit_two() {
     let o = run("d", "Complete", None, &["ns"]);
     assert_eq!(o.code, 2, "{}", o.out);
 }
+
+#[test]
+fn a_watch_that_delivers_nothing_ten_times_ends_as_gone() {
+    let watches = Arc::new(Mutex::new(0u32));
+    let w = watches.clone();
+    let f = support::start(move |r| {
+        let p = r.path.as_str();
+        if p.contains("watch=1") {
+            *w.lock().unwrap() += 1;
+            return (403, "{}".into());
+        }
+        if p.ends_with("/jobs/tmpl-abc") {
+            return (200, job("tmpl-abc", "", 1).to_string());
+        }
+        if r.method == "POST" {
+            return (200, json!({"metadata": {"name": "tmpl-abc"}}).to_string());
+        }
+        if p.ends_with("/cronjobs/tmpl") {
+            return (200, json!({"spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "c"}]}}}}}}).to_string());
+        }
+        if p.ends_with("/jobs") {
+            return (200, json!({"items": []}).to_string());
+        }
+        (404, "{}".into())
+    });
+    let o = Command::new(BIN)
+        .args(["run", "ns", "tmpl"])
+        .env("JOB_RUN_API", &f.url)
+        .env("JOB_RUN_SA_DIR", sa_dir("refused"))
+        .env("JOB_RUN_WATCH_PAUSE_MS", "1")
+        .env_remove("JOB_RUN_ALSO_WAIT")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code(), Some(1), "{text}");
+    assert_eq!(*watches.lock().unwrap(), 10, "{text}");
+    assert!(
+        text.contains("job-run: the watch of ns/tmpl-abc delivered nothing 10 times, giving up"),
+        "{text}"
+    );
+}

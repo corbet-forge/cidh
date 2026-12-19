@@ -15,10 +15,14 @@ fn env_path(name: &str, default: &str) -> PathBuf {
 }
 
 fn run() -> Result<(), String> {
-    let cfg = Config::from_env()?;
     let secret_file = env_path("SECRET_FILE", "/secret/secret");
     let secret =
         std::fs::read(&secret_file).map_err(|e| format!("{}: {e}", secret_file.display()))?;
+    // The signature is an HMAC under this secret: an empty one would let anyone compute it.
+    if secret.trim_ascii().is_empty() {
+        return Err(format!("{}: the secret is empty", secret_file.display()));
+    }
+    let cfg = Config::from_env()?;
     let flux = shared(HttpFlux {
         api: cfg.api.clone(),
         sa_dir: cfg.sa_dir.clone(),

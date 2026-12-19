@@ -803,3 +803,70 @@ fn the_http_client_pokes_and_reads_the_gitrepository() {
     };
     assert!(matches!(down.call(None).0, Code::Net(_)));
 }
+
+#[test]
+fn an_empty_or_missing_secret_stops_the_start() {
+    let dir = std::env::temp_dir().join(format!("cidh-relay-secret-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, content) in [
+        ("empty", Some("")),
+        ("blank", Some(" \n\t\n")),
+        ("none", None),
+    ] {
+        let file = dir.join(name);
+        if let Some(c) = content {
+            std::fs::write(&file, c).unwrap();
+        }
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cidh-relay"))
+            .env("SECRET_FILE", &file)
+            .env("LISTEN", "127.0.0.1:0")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("cidh-relay:") && err.contains(name),
+            "{name}: {err}"
+        );
+    }
+}
+
+#[test]
+fn the_flux_client_trusts_the_service_account_ca_over_https() {
+    let tmp = std::env::temp_dir().join(format!("cidh-relay-tls-{}", std::process::id()));
+    let (ca, chain, key) = support::throwaway_ca(&tmp.join("a"));
+    let (other_ca, _, _) = support::throwaway_ca(&tmp.join("b"));
+    let f = support::start_tls(
+        |r| {
+            if r.header("Authorization") == Some("Bearer tok")
+                && r.path.ends_with("/gitrepositories/flux-system")
+            {
+                return (
+                    200,
+                    json!({"status": {"artifact": {"revision": "main@sha1:abc"}}}).to_string(),
+                );
+            }
+            (403, "{}".into())
+        },
+        &chain,
+        &key,
+    );
+    let sa = tmp.join("sa");
+    std::fs::create_dir_all(&sa).unwrap();
+    std::fs::write(sa.join("token"), "tok\n").unwrap();
+    std::fs::copy(&ca, sa.join("ca.crt")).unwrap();
+    let flux = relay::flux::HttpFlux {
+        api: f.url.clone(),
+        sa_dir: sa.clone(),
+        source: "flux-system/flux-system".into(),
+    };
+    let (code, body) = flux.call(None);
+    assert!(matches!(code, Code::Http(200)), "{code:?}");
+    assert!(String::from_utf8_lossy(&body).contains("main@sha1:abc"));
+    // the merge patch goes over the same channel
+    let (code, _) = flux.call(Some(b"{}"));
+    assert!(matches!(code, Code::Http(200)), "{code:?}");
+    // a server of another CA is a network failure, not an answer
+    std::fs::copy(&other_ca, sa.join("ca.crt")).unwrap();
+    assert!(matches!(flux.call(None).0, Code::Net(_)));
+}

@@ -15,3 +15,5 @@ The packages of this letter are the members of one Cargo workspace, each in a di
 | `cidh-downsync` | library and binary | The release and downstream hooks of the bridge: dispatch `upstream-sync` in the declared downstreams, hand a release to the release host | [`downsync/`](downsync/README.md) |
 
 Each package keeps its own licence files in its directory. CI is declared once, in `.ci/ccid.toml`.
+
+This letter is private. Its defaults that name our hosts and repositories (the release host address and the catalog repository in `downsync/src/hook.rs`, the forge API address and hosts in `downsync/src/dispatch.rs` and `downsync/src/names.rs`, the `forge-bridge` namespace and the `corbet.ch/template` label in `events/`) can be overridden by environment variables; they are to move to configuration before this letter could be public.

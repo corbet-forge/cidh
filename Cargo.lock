@@ -117,6 +117,7 @@ name = "cidh-downsync"
 version = "0.1.0"
 dependencies = [
  "cidf",
+ "rustls",
  "serde_json",
  "signal-hook",
 ]

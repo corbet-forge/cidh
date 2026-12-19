@@ -30,8 +30,26 @@ pub fn state_of(job: &Value) -> &'static str {
     ""
 }
 
-/// Block until the Job has ended: `Complete`, `Failed` or `gone`.
+/// How many watches in a row may deliver nothing before the Job counts as gone.
+const WATCH_FAILURES: u32 = 10;
+
+/// The first pause after a watch that delivered nothing (doubled each time up to 60 times this); the environment
+/// variable is for the tests.
+fn first_pause() -> Duration {
+    let ms = std::env::var("JOB_RUN_WATCH_PAUSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(1000);
+    Duration::from_millis(ms)
+}
+
+/// Block until the Job has ended: `Complete`, `Failed` or `gone`. A watch that is refused or ends without a line is
+/// retried after a pause that starts at one second and doubles up to a minute; ten such turns in a row end the wait
+/// as `gone`. A watch that delivered a line resets the count and the pause.
 pub fn wait_job(kube: &Kube, ns: &str, name: &str) -> String {
+    let first = first_pause();
+    let mut pause = first;
+    let mut failures = 0u32;
     loop {
         let job = match kube.get_json(
             &format!("/apis/batch/v1/namespaces/{ns}/jobs/{name}"),
@@ -55,9 +73,11 @@ pub fn wait_job(kube: &Kube, ns: &str, name: &str) -> String {
         let path = format!(
             "/apis/batch/v1/namespaces/{ns}/jobs?watch=1&fieldSelector=metadata.name%3D{name}&resourceVersion={rv}&timeoutSeconds=1800"
         );
+        let mut delivered = false;
         match kube.watch(&path) {
             Ok(stream) => {
                 for line in lines(stream) {
+                    delivered = true;
                     if let Ok(event) = serde_json::from_str::<Value>(&line) {
                         let state = state_of(event.get("object").unwrap_or(&Value::Null));
                         if !state.is_empty() {
@@ -68,6 +88,20 @@ pub fn wait_job(kube: &Kube, ns: &str, name: &str) -> String {
             }
             Err(e) => eprintln!("{e}"),
         }
+        if delivered {
+            failures = 0;
+            pause = first;
+            continue;
+        }
+        failures += 1;
+        if failures >= WATCH_FAILURES {
+            eprintln!(
+                "job-run: the watch of {ns}/{name} delivered nothing {WATCH_FAILURES} times, giving up"
+            );
+            return "gone".to_string();
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(first * 60);
     }
 }
 
