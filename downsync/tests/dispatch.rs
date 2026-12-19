@@ -157,9 +157,7 @@ fn t1_the_matching_downstream_is_dispatched_with_the_exact_commit() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         ok(decl("https://git.corbet.ch/someone/else.git")),
         (404, String::new()),
     );
@@ -167,13 +165,7 @@ fn t1_the_matching_downstream_is_dispatched_with_the_exact_commit() {
     let r = go(
         &f,
         true,
-        &[
-            "example-org/example-cli",
-            SHA,
-            "ci.yml",
-            "main",
-            "success",
-        ],
+        &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
     );
     assert_eq!(r.status, 0);
     expect(&r, "1", "downstream example-org/example-app: dispatch 204");
@@ -219,13 +211,7 @@ fn t2_other_spellings_of_the_upstream_still_match() {
     let r = go(
         &f,
         true,
-        &[
-            "example-org/example-cli",
-            SHA,
-            "ci.yml",
-            "main",
-            "success",
-        ],
+        &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
     );
     assert_eq!(r.status, 0);
     expect(&r, "2", "downstream example-org/example-app: dispatch 204");
@@ -247,9 +233,7 @@ fn t3_a_downstream_without_the_workflow_yet_is_logged_and_not_repeated() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -257,13 +241,7 @@ fn t3_a_downstream_without_the_workflow_yet_is_logged_and_not_repeated() {
     let r = go(
         &f,
         true,
-        &[
-            "example-org/example-cli",
-            SHA,
-            "ci.yml",
-            "main",
-            "success",
-        ],
+        &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
     );
     assert_eq!(r.status, 0);
     expect(&r, "3", "dispatch 404 (workflow not present yet)");
@@ -276,9 +254,7 @@ fn t4_any_other_dispatch_failure_is_logged_and_never_retried() {
         let mut f = Fake::default();
         base(
             &mut f,
-            ok(decl(
-                "https://git.corbet.ch/example-org/example-cli.git",
-            )),
+            ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
             (404, String::new()),
             (404, String::new()),
         );
@@ -289,13 +265,7 @@ fn t4_any_other_dispatch_failure_is_logged_and_never_retried() {
         let r = go(
             &f,
             true,
-            &[
-                "example-org/example-cli",
-                SHA,
-                "ci.yml",
-                "main",
-                "success",
-            ],
+            &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
         );
         assert_eq!(r.status, 0, "4({code})");
         expect(&r, "4", "(not repeated)");
@@ -312,9 +282,7 @@ fn t5_an_event_of_a_repository_nobody_follows_dispatches_nothing() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -358,13 +326,7 @@ fn t7_no_dispatch_token_calls_nothing() {
     let r = go(
         &f,
         false,
-        &[
-            "example-org/example-cli",
-            SHA,
-            "ci.yml",
-            "main",
-            "success",
-        ],
+        &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
     );
     assert_eq!(r.status, 0);
     assert!(r.err.contains("no dispatch token"), "{}", r.err);
@@ -377,9 +339,7 @@ fn t9_a_release_resolves_the_tag_anonymously_and_dispatches_the_commit() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         ok(decl("https://git.corbet.ch/someone/else.git")),
         (404, String::new()),
     );
@@ -430,9 +390,7 @@ fn t10_a_private_upstream_falls_back_to_the_token() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -465,9 +423,7 @@ fn t11_an_unreadable_tag_or_one_without_a_commit_dispatches_nothing() {
         let mut f = Fake::default();
         base(
             &mut f,
-            ok(decl(
-                "https://git.corbet.ch/example-org/example-cli.git",
-            )),
+            ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
             (404, String::new()),
             (404, String::new()),
         );
@@ -501,9 +457,7 @@ fn t12_a_release_nobody_follows_asks_for_no_tag() {
     let mut f = Fake::default();
     base(
         &mut f,
-        ok(decl(
-            "https://git.corbet.ch/example-org/example-cli.git",
-        )),
+        ok(decl("https://git.corbet.ch/example-org/example-cli.git")),
         (404, String::new()),
         (404, String::new()),
     );
@@ -545,9 +499,8 @@ fn t14_a_release_without_a_token_calls_nothing() {
     let r = go(&f, false, &["example-org/example-cli", "v0.1.0"]);
     assert_eq!(r.status, 0);
     assert!(
-        r.err.contains(
-            "no dispatch token: nothing dispatched for example-org/example-cli v0.1.0"
-        ),
+        r.err
+            .contains("no dispatch token: nothing dispatched for example-org/example-cli v0.1.0"),
         "{}",
         r.err
     );
