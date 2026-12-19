@@ -8,7 +8,7 @@ The release and downstream hooks of the forge bridge, one binary. Slice 1 of thr
 | `cidh-downsync downsync ARGS...` | The hook (`/hooks/downsync`): reads the live catalog from the infrastructure repository's main (the copy `downsync.json` beside the hooks is the fallback), uses the dispatch token the enrollment minted last (copied into a private 0700 directory that goes away with the run, also on HUP, INT and TERM), then runs the dispatch. |
 | `cidh-downsync handoff OWNER/REPO TAG` | The hook (`/hooks/handoff`): a code release runs the `downsync` leg (a packaging tag `aur/...` never does), then both kinds are handed to the release host as one request line over ssh (the key's forced command queues it). Each leg is independent; exit 1 if either failed. |
 
-The pod's paths can be set by `DOWNSYNC_HOOKS`, `DOWNSYNC_HOOKS_CREDENTIALS`, `DOWNSYNC_STATE`, `DOWNSYNC_WORK`, `DOWNSYNC_SHM`, `DOWNSYNC_FORGE_API` and `DOWNSYNC_HANDOFF_TARGET` (defaults: `/hooks`, `/hooks-credentials`, `/state/downsync-enroll`, `/work`, `/dev/shm`, `https://forge.corbet.ch/api/v1`, the release host's user and address). The transport is [`cidf`](https://git.corbet.ch/corbet-forge/cidf)'s `http::Client`.
+The pod's paths can be set by `DOWNSYNC_HOOKS`, `DOWNSYNC_HOOKS_CREDENTIALS`, `DOWNSYNC_STATE`, `DOWNSYNC_WORK`, `DOWNSYNC_SHM`, `DOWNSYNC_FORGE_API`, `DOWNSYNC_CATALOG_REPO` and `DOWNSYNC_HANDOFF_TARGET` (defaults: `/hooks`, `/hooks-credentials`, `/state/downsync-enroll`, `/work`, `/dev/shm`, `https://forge.corbet.ch/api/v1`). `DOWNSYNC_CATALOG_REPO` and `DOWNSYNC_HANDOFF_TARGET` have no default and the hooks refuse to start without them. The transport is [`cidf`](https://git.corbet.ch/corbet-forge/cidf)'s `http::Client`.
 
 ## Tests
 

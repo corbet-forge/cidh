@@ -163,12 +163,7 @@ fn t1_the_matching_downstream_is_dispatched_with_the_exact_commit() {
         ok(decl("https://git.corbet.ch/someone/else.git")),
         (404, String::new()),
     );
-    f.route(
-        "POST",
-        &dispatch_url("example-org/example-app"),
-        204,
-        "",
-    );
+    f.route("POST", &dispatch_url("example-org/example-app"), 204, "");
     let r = go(
         &f,
         true,
@@ -181,11 +176,7 @@ fn t1_the_matching_downstream_is_dispatched_with_the_exact_commit() {
         ],
     );
     assert_eq!(r.status, 0);
-    expect(
-        &r,
-        "1",
-        "downstream example-org/example-app: dispatch 204",
-    );
+    expect(&r, "1", "downstream example-org/example-app: dispatch 204");
     expect(
         &r,
         "1",
@@ -224,12 +215,7 @@ fn t2_other_spellings_of_the_upstream_still_match() {
         ok(decl("https://github.com/example-org/example-cli.git")),
         ok(r#"{"schema_version": 1}"#.into()),
     );
-    f.route(
-        "POST",
-        &dispatch_url("example-org/example-app"),
-        204,
-        "",
-    );
+    f.route("POST", &dispatch_url("example-org/example-app"), 204, "");
     let r = go(
         &f,
         true,
@@ -242,11 +228,7 @@ fn t2_other_spellings_of_the_upstream_still_match() {
         ],
     );
     assert_eq!(r.status, 0);
-    expect(
-        &r,
-        "2",
-        "downstream example-org/example-app: dispatch 204",
-    );
+    expect(&r, "2", "downstream example-org/example-app: dispatch 204");
     expect(
         &r,
         "2",
@@ -271,12 +253,7 @@ fn t3_a_downstream_without_the_workflow_yet_is_logged_and_not_repeated() {
         (404, String::new()),
         (404, String::new()),
     );
-    f.route(
-        "POST",
-        &dispatch_url("example-org/example-app"),
-        404,
-        "",
-    );
+    f.route("POST", &dispatch_url("example-org/example-app"), 404, "");
     let r = go(
         &f,
         true,
@@ -307,12 +284,7 @@ fn t4_any_other_dispatch_failure_is_logged_and_never_retried() {
         );
         // 000 and 599 of the old test: the transport failed, no route
         if code != 0 && code != 599 {
-            f.route(
-                "POST",
-                &dispatch_url("example-org/example-app"),
-                code,
-                "",
-            );
+            f.route("POST", &dispatch_url("example-org/example-app"), code, "");
         }
         let r = go(
             &f,
@@ -417,12 +389,7 @@ fn t9_a_release_resolves_the_tag_anonymously_and_dispatches_the_commit() {
         200,
         &format!(r#"{{"name":"v0.1.0","id":"{tagobj}","commit":{{"sha":"{SHA}"}}}}"#),
     );
-    f.route(
-        "POST",
-        &dispatch_url("example-org/example-app"),
-        204,
-        "",
-    );
+    f.route("POST", &dispatch_url("example-org/example-app"), 204, "");
     let r = go(&f, true, &["example-org/example-cli", "v0.1.0"]);
     assert_eq!(r.status, 0);
     expect(
@@ -430,11 +397,7 @@ fn t9_a_release_resolves_the_tag_anonymously_and_dispatches_the_commit() {
         "9",
         "release example-org/example-cli v0.1.0 is commit 0123456789ab",
     );
-    expect(
-        &r,
-        "9",
-        "downstream example-org/example-app: dispatch 204",
-    );
+    expect(&r, "9", "downstream example-org/example-app: dispatch 204");
     expect(
         &r,
         "9",
@@ -480,19 +443,10 @@ fn t10_a_private_upstream_falls_back_to_the_token() {
         &format!(r#"{{"name":"v0.2.0","commit":{{"sha":"{SHA}"}}}}"#),
     );
     f.route_anon("GET", &url, 404, "");
-    f.route(
-        "POST",
-        &dispatch_url("example-org/example-app"),
-        204,
-        "",
-    );
+    f.route("POST", &dispatch_url("example-org/example-app"), 204, "");
     let r = go(&f, true, &["example-org/example-cli", "v0.2.0"]);
     assert_eq!(r.status, 0);
-    expect(
-        &r,
-        "10",
-        "downstream example-org/example-app: dispatch 204",
-    );
+    expect(&r, "10", "downstream example-org/example-app: dispatch 204");
     let calls = f.calls();
     assert!(
         calls.contains(&format!("GET {url} auth=none"))

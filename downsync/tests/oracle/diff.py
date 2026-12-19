@@ -140,7 +140,8 @@ def wrapper(name, which, args, live, state_token=False, ssh_rc=0):
             cmd = ["/bin/sh", f"{d}/{which}_old.sh", *args]
         else:
             env.update({"DOWNSYNC_HOOKS": f"{d}/hooks", "DOWNSYNC_HOOKS_CREDENTIALS": f"{d}/cred", "DOWNSYNC_STATE": f"{d}/state", "DOWNSYNC_WORK": f"{d}/work",
-                        "DOWNSYNC_SHM": f"{d}/shm", "DOWNSYNC_FORGE_API": forge.base + "/api/v1"})
+                        "DOWNSYNC_SHM": f"{d}/shm", "DOWNSYNC_FORGE_API": forge.base + "/api/v1",
+                        "DOWNSYNC_CATALOG_REPO": "example-org/example-config", "DOWNSYNC_HANDOFF_TARGET": "user@release.example"})
             cmd = [binary, which, *args]
         p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
         sub = lambda s: re.sub(r"downsync-credentials\.\w+", "downsync-credentials.X", s.replace(forge.base, "BASE").replace(d, "D")).replace("curl/8.24.0", "corbet-downsync/1")

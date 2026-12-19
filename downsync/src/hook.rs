@@ -27,6 +27,8 @@ pub struct Paths {
     pub shm: PathBuf,
     /// The forge's API base.
     pub api: String,
+    /// `owner/repo` holding `configs/ci/downsync.json`, the live catalog.
+    pub catalog_repo: String,
     /// The user and address of the release host.
     pub target: String,
 }
@@ -46,8 +48,25 @@ impl Paths {
             work: var("DOWNSYNC_WORK", "/work").into(),
             shm: var("DOWNSYNC_SHM", "/dev/shm").into(),
             api: var("DOWNSYNC_FORGE_API", "https://forge.corbet.ch/api/v1"),
+            catalog_repo: var("DOWNSYNC_CATALOG_REPO", ""),
             target: var("DOWNSYNC_HANDOFF_TARGET", ""),
         }
+    }
+
+    pub fn require(&self, handoff: bool) -> Result<(), String> {
+        if self.catalog_repo.is_empty() {
+            return Err(
+                "DOWNSYNC_CATALOG_REPO: names the repository (owner/repo) of the live catalog; there is no default"
+                    .into(),
+            );
+        }
+        if handoff && self.target.is_empty() {
+            return Err(
+                "DOWNSYNC_HANDOFF_TARGET: names the release host as user@address; there is no default"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -73,8 +92,8 @@ fn cat(path: &Path) -> String {
 fn read_live_catalog(http: &dyn Http, paths: &Paths, file: &Path) -> bool {
     let token = cat(&paths.credentials.join("FORGEJO_TOKEN"));
     let url = format!(
-        "{}/repos/example-org/example-config/raw/configs/ci/downsync.json?ref=main",
-        paths.api
+        "{}/repos/{}/raw/configs/ci/downsync.json?ref=main",
+        paths.api, paths.catalog_repo
     );
     let req = Request::new(Method::Get, url).header("Authorization", format!("token {token}"));
     match http.send(&req) {
@@ -132,6 +151,10 @@ fn remove_on_signals(dir: &Path) {
 
 /// `/hooks/downsync`: `REPOSITORY COMMIT ci.yml main success`, or `REPOSITORY TAG`, into the dispatch.
 pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
+    if let Err(e) = paths.require(false) {
+        o.log_err_raw(&e);
+        return 1;
+    }
     let live = paths.work.join("downsync.json");
     let catalog = if read_live_catalog(&*t.catalog, paths, &live) {
         live
@@ -192,6 +215,10 @@ fn writable(dir: &Path) -> bool {
 /// `aur/...` never does), and both kinds are handed to the release host: one request line `OWNER/REPO TAG` over ssh, the
 /// key's forced command on that host queues it. Each leg is independent: a failure of the first never skips the second.
 pub fn handoff(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
+    if let Err(e) = paths.require(true) {
+        o.log_err_raw(&e);
+        return 1;
+    }
     let (Some(repo), Some(tag)) = (args.first(), args.get(1)) else {
         o.log_err_raw(&format!("handoff: ${}: unbound variable", args.len() + 1));
         return 1;
