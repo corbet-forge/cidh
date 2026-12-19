@@ -1,0 +1,37 @@
+[package]
+name = "cidh-relay"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
+repository = "https://git.corbet.ch/corbet-forge/cidh"
+description = "The forge's webhook relay at home: the runner wake-up, and the Flux poke with its confirmation"
+
+[lib]
+name = "relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cidh-relay"
+path = "src/main.rs"
+
+[features]
+# A plain-HTTP listener (RELAY_PLAIN=1) for the proofs; never in the release binary.
+plain = []
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = "1"
+hmac = "0.12"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
