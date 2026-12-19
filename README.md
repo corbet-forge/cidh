@@ -1,0 +1,15 @@
+# cidh
+
+<!-- ccid:security:begin (rendered by ccid render; do not edit by hand) -->
+**Security and dependencies:** watched by Renovate (with OSV vulnerability alerts); an update is merged only when its tests pass. See the [security policy](SECURITY.md).
+<!-- ccid:security:end -->
+
+The hook letter of the forge family `cid`: the programs the forge calls when something happens (a webhook, a forge event).
+
+The packages of this letter are the members of one Cargo workspace, each in a directory of its own.
+
+| Package | Kind | What | Where |
+|---|---|---|---|
+| `cidh-events` | library and binary | Forge events become Jobs: `record` an event in a ConfigMap, `follow` it, `run` one Job from a CronJob template | [`events/`](events/README.md) |
+
+Each package keeps its own licence files in its directory. CI is declared once, in `.ci/ccid.toml`.

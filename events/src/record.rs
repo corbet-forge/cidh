@@ -1,0 +1,67 @@
+//! `cidh-events record KIND [OWNER/REPO]`: the command of cfrg-serve's `/hooks/replicate`, `/hooks/rebasered`,
+//! `/hooks/ciswitch` and `/hooks/store`. It only RECORDS the event: one key in the ConfigMap
+//! `forge-bridge/eventjobs` (a JSON merge patch). Keys: `store` (value: the time of the last event), and
+//! `<kind>.<16 hex of sha256(OWNER/REPO)>` for replicate, rebasered and ciswitch (value: OWNER/REPO).
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::json;
+
+use crate::kube::Kube;
+use crate::names::{key_for, utc_stamp, valid_repo};
+
+pub const USAGE: &str =
+    "usage: cidh-events record store | cidh-events record replicate|rebasered|ciswitch OWNER/REPO";
+
+/// What went wrong: the exit code and the message for stderr.
+pub struct Failure {
+    pub code: i32,
+    pub message: String,
+}
+
+fn usage() -> Failure {
+    Failure {
+        code: 2,
+        message: USAGE.to_string(),
+    }
+}
+
+/// The key and value for the arguments after `record`.
+pub fn key_and_value(args: &[String], now_secs: u64) -> Result<(String, String), Failure> {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match a.as_slice() {
+        ["store"] => Ok(("store".to_string(), utc_stamp(now_secs))),
+        [kind @ ("replicate" | "rebasered" | "ciswitch"), repo] => {
+            if !valid_repo(repo) {
+                return Err(Failure {
+                    code: 2,
+                    message: "event-record: refused repository name".to_string(),
+                });
+            }
+            Ok((key_for(kind, repo), (*repo).to_string()))
+        }
+        _ => Err(usage()),
+    }
+}
+
+/// Record the event; the line for stdout on success.
+pub fn record(kube: &Kube, args: &[String]) -> Result<String, Failure> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (key, value) = key_and_value(args, now)?;
+    let body = json!({"data": {key.clone(): value}}).to_string();
+    kube.send_json(
+        "PATCH",
+        "/api/v1/namespaces/forge-bridge/configmaps/eventjobs",
+        "application/merge-patch+json",
+        &body,
+        Some(Duration::from_secs(30)),
+    )
+    .map_err(|message| Failure { code: 1, message })?;
+    Ok(match args.get(1) {
+        Some(repo) => format!("event-record: {key} ({repo})"),
+        None => format!("event-record: {key}"),
+    })
+}

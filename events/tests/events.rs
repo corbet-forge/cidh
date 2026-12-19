@@ -1,0 +1,458 @@
+//! Ported from workloads `ci/tests/eventjobs.test.sh`: the record writes one key per kind (one per repository,
+//! coalesced), refuses bad input; the follower takes exactly the keys of its kind, hands the job runner the fixed
+//! arguments (the checked repositories), and fails instead of spinning when the watch is refused.
+
+mod support;
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+const BIN: &str = env!("CARGO_BIN_EXE_cidh-events");
+const P: &str = "/api/v1/namespaces/forge-bridge/configmaps";
+
+type Data = Arc<Mutex<Map<String, Value>>>;
+
+fn h(s: &str) -> String {
+    let d = Sha256::digest(s.as_bytes());
+    d.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn sa_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cidh-events-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("token"), "tok\n").unwrap();
+    std::fs::write(dir.join("ca.crt"), "").unwrap();
+    dir
+}
+
+/// The fake ConfigMap API of the old test: GET, a refused watch (403), merge patch, JSON patch (remove only).
+fn fake(initial: Value) -> (support::Fake, Data) {
+    let data: Data = Arc::new(Mutex::new(initial.as_object().unwrap().clone()));
+    let d = data.clone();
+    let f = support::start(move |r| {
+        let mut data = d.lock().unwrap();
+        if r.method == "GET" && r.path == format!("{P}/eventjobs") {
+            return (
+                200,
+                json!({"metadata": {"name": "eventjobs", "resourceVersion": "5"}, "data": *data})
+                    .to_string(),
+            );
+        }
+        if r.method == "GET"
+            && r.path.starts_with(&format!(
+                "{P}?watch=1&fieldSelector=metadata.name%3Deventjobs&resourceVersion=5"
+            ))
+        {
+            return (403, "{}".into());
+        }
+        if r.method == "PATCH" {
+            if r.path != format!("{P}/eventjobs") || r.header("Authorization") != Some("Bearer tok")
+            {
+                return (404, "{}".into());
+            }
+            let body: Value = serde_json::from_str(&r.body).unwrap();
+            match r.header("Content-Type") {
+                Some("application/merge-patch+json")
+                    if body
+                        .as_object()
+                        .is_some_and(|o| o.len() == 1 && o.contains_key("data")) =>
+                {
+                    for (k, v) in body["data"].as_object().unwrap() {
+                        data.insert(k.clone(), v.clone());
+                    }
+                    return (200, "{}".into());
+                }
+                Some("application/json-patch+json") => {
+                    let mut keys = Vec::new();
+                    for op in body.as_array().unwrap() {
+                        let k = op["path"]
+                            .as_str()
+                            .unwrap()
+                            .strip_prefix("/data/")
+                            .unwrap()
+                            .to_string();
+                        if op["op"] != "remove" || !data.contains_key(&k) {
+                            return (422, "{}".into());
+                        }
+                        keys.push(k);
+                    }
+                    for k in keys {
+                        data.shift_remove(&k);
+                    }
+                    return (200, "{}".into());
+                }
+                _ => return (415, "{}".into()),
+            }
+        }
+        (404, "{}".into())
+    });
+    (f, data)
+}
+
+fn record(f: &support::Fake, sa: &PathBuf, args: &[&str]) -> Output {
+    Command::new(BIN)
+        .arg("record")
+        .args(args)
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", sa)
+        .output()
+        .unwrap()
+}
+
+fn keys(data: &Data) -> Vec<String> {
+    let mut k: Vec<String> = data.lock().unwrap().keys().cloned().collect();
+    k.sort();
+    k
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+#[test]
+fn record_writes_one_key_per_kind_and_refuses_bad_input() {
+    let sa = sa_dir("record");
+    let (f, data) = fake(json!({}));
+    for a in [
+        "rebasered o/r",
+        "rebasered o/r",
+        "rebasered o2/r.2",
+        "replicate o/r",
+        "replicate o/r",
+        "replicate o3/r3",
+        "ciswitch o/r",
+        "ciswitch o/r",
+        "ciswitch o4/r4",
+        "store",
+    ] {
+        let args: Vec<&str> = a.split(' ').collect();
+        let out = record(&f, &sa, &args);
+        assert!(
+            out.status.success(),
+            "record {a}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let (a, b) = (
+        format!("rebasered.{}", h("o/r")),
+        format!("rebasered.{}", h("o2/r.2")),
+    );
+    let (c, d) = (
+        format!("replicate.{}", h("o/r")),
+        format!("replicate.{}", h("o3/r3")),
+    );
+    let (e, g) = (
+        format!("ciswitch.{}", h("o/r")),
+        format!("ciswitch.{}", h("o4/r4")),
+    );
+    assert_eq!(
+        keys(&data),
+        sorted(vec![
+            a.clone(),
+            b.clone(),
+            c.clone(),
+            d.clone(),
+            e.clone(),
+            g.clone(),
+            "store".into()
+        ])
+    );
+    let m = data.lock().unwrap();
+    for (k, v) in [
+        (&a, "o/r"),
+        (&b, "o2/r.2"),
+        (&c, "o/r"),
+        (&d, "o3/r3"),
+        (&e, "o/r"),
+        (&g, "o4/r4"),
+    ] {
+        assert_eq!(m[k], v);
+    }
+    drop(m);
+    for bad in [
+        "rebasered ../x",
+        "rebasered o/r/x",
+        "rebasered o",
+        "replicate",
+        "replicate ../x",
+        "replicate o/r/x",
+        "ciswitch",
+        "ciswitch ../x",
+        "ciswitch o/r/x",
+        "store o/r",
+        "other",
+        "",
+    ] {
+        let args: Vec<&str> = bad.split(' ').filter(|s| !s.is_empty()).collect();
+        let out = record(&f, &sa, &args);
+        assert_eq!(out.status.code(), Some(2), "record '{bad}'");
+    }
+}
+
+#[test]
+fn record_prints_the_key_and_the_repository() {
+    let sa = sa_dir("line");
+    let (f, _) = fake(json!({}));
+    let out = record(&f, &sa, &["rebasered", "o/r"]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("event-record: rebasered.{} (o/r)\n", h("o/r"))
+    );
+    let out = record(&f, &sa, &["store"]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "event-record: store\n"
+    );
+    let out = record(&f, &sa, &["rebasered", "../x"]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "event-record: refused repository name\n"
+    );
+    // The merge patch the old script sent, byte for byte.
+    let log = f.log.lock().unwrap();
+    assert_eq!(
+        log[0],
+        format!(
+            "PATCH {P}/eventjobs {{\"data\":{{\"rebasered.{}\":\"o/r\"}}}}",
+            h("o/r")
+        )
+    );
+}
+
+struct Run {
+    out: String,
+    code: i32,
+    runs: String,
+}
+
+fn follow(f: &support::Fake, sa: &PathBuf, tag: &str, args: &[&str]) -> Run {
+    // The job runner of the old test: a script that appends its arguments to a file.
+    let dir = sa.join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    let runs = dir.join("runs");
+    std::fs::write(&runs, "").unwrap();
+    let script = dir.join("job-run.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n", runs.display()),
+    )
+    .unwrap();
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&script)
+        .status()
+        .unwrap();
+    let out = Command::new(BIN)
+        .arg("follow")
+        .args(args)
+        .env("EVENT_API", &f.url)
+        .env("EVENT_SA_DIR", sa)
+        .env("CIDH_EVENTS_JOB_RUN", &script)
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Run {
+        out: text,
+        code: out.status.code().unwrap(),
+        runs: std::fs::read_to_string(&runs).unwrap(),
+    }
+}
+
+fn wanted(run: &Run, runs: &str) {
+    assert_eq!(run.code, 1, "refused watch: {}", run.out);
+    assert!(run.out.contains("the watch ended at once"), "{}", run.out);
+    assert_eq!(run.runs.trim_end(), runs, "{}", run.out);
+}
+
+#[test]
+fn follow_takes_exactly_the_keys_of_its_kind() {
+    let sa = sa_dir("follow");
+    let (f, data) = fake(json!({}));
+    for a in [
+        "rebasered o/r",
+        "rebasered o/r",
+        "rebasered o2/r.2",
+        "replicate o/r",
+        "replicate o/r",
+        "replicate o3/r3",
+        "ciswitch o/r",
+        "ciswitch o/r",
+        "ciswitch o4/r4",
+        "store",
+    ] {
+        let args: Vec<&str> = a.split(' ').collect();
+        assert!(record(&f, &sa, &args).status.success());
+    }
+    wanted(
+        &follow(
+            &f,
+            &sa,
+            "a",
+            &[
+                "rebasered",
+                "forge-bridge",
+                "renovate-rebase-red",
+                "REBASE_ONLY",
+            ],
+        ),
+        "forge-bridge renovate-rebase-red REBASE_ONLY o/r o2/r.2",
+    );
+    let (c, d) = (
+        format!("replicate.{}", h("o/r")),
+        format!("replicate.{}", h("o3/r3")),
+    );
+    let (e, g) = (
+        format!("ciswitch.{}", h("o/r")),
+        format!("ciswitch.{}", h("o4/r4")),
+    );
+    assert_eq!(
+        keys(&data),
+        sorted(vec![c, d, e, g, "store".into()]),
+        "rebasered took the wrong keys"
+    );
+    wanted(
+        &follow(
+            &f,
+            &sa,
+            "b",
+            &[
+                "store",
+                "forgejo",
+                "cfrg-store",
+                "STORE_PREFIXES",
+                "packages",
+            ],
+        ),
+        "forgejo cfrg-store STORE_PREFIXES packages",
+    );
+    wanted(
+        &follow(
+            &f,
+            &sa,
+            "c",
+            &[
+                "replicate",
+                "forge-state",
+                "ccid-forge-reconcile",
+                "REPLICATE_ONLY",
+            ],
+        ),
+        "forge-state ccid-forge-reconcile REPLICATE_ONLY o/r o3/r3",
+    );
+    wanted(
+        &follow(
+            &f,
+            &sa,
+            "d",
+            &[
+                "ciswitch",
+                "forge-state",
+                "forge-state-ci",
+                "FORGE_STATE_ONLY",
+            ],
+        ),
+        "forge-state forge-state-ci FORGE_STATE_ONLY o/r o4/r4",
+    );
+    assert!(data.lock().unwrap().is_empty(), "keys left");
+    // nothing recorded: no run
+    wanted(
+        &follow(
+            &f,
+            &sa,
+            "e",
+            &[
+                "replicate",
+                "forge-state",
+                "ccid-forge-reconcile",
+                "REPLICATE_ONLY",
+            ],
+        ),
+        "",
+    );
+}
+
+#[test]
+fn follow_refuses_values_written_by_someone_else() {
+    let sa = sa_dir("invalid");
+    let (f, data) = fake(
+        json!({"rebasered.x": "not a repo", "rebasered.y": "o/../x/y", "rebasered.z": "../x"}),
+    );
+    let r = follow(
+        &f,
+        &sa,
+        "a",
+        &[
+            "rebasered",
+            "forge-bridge",
+            "renovate-rebase-red",
+            "REBASE_ONLY",
+        ],
+    );
+    wanted(&r, "");
+    assert!(r.out.contains("no valid repository"), "{}", r.out);
+    assert!(data.lock().unwrap().is_empty(), "invalid keys left");
+
+    let (f, data) = fake(json!({"replicate.a": "o/..", "replicate.b": "no slash"}));
+    let r = follow(
+        &f,
+        &sa,
+        "b",
+        &[
+            "replicate",
+            "forge-state",
+            "ccid-forge-reconcile",
+            "REPLICATE_ONLY",
+        ],
+    );
+    wanted(&r, "");
+    assert!(r.out.contains("no valid repository"), "{}", r.out);
+    assert!(
+        data.lock().unwrap().is_empty(),
+        "invalid replicate keys left"
+    );
+}
+
+#[test]
+fn follow_messages_and_usage() {
+    let sa = sa_dir("msg");
+    let (f, _) = fake(json!({"store": "t"}));
+    let r = follow(
+        &f,
+        &sa,
+        "a",
+        &[
+            "store",
+            "forgejo",
+            "cfrg-store",
+            "STORE_PREFIXES",
+            "packages",
+        ],
+    );
+    assert!(r.out.starts_with("eventjobs: store -> forgejo/cfrg-store, following forge-bridge/eventjobs\neventjobs: store: took store\neventjobs: store: run ended rc=0\n"), "{}", r.out);
+    assert_eq!(
+        Command::new(BIN)
+            .args(["follow", "store", "a"])
+            .status()
+            .unwrap()
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        Command::new(BIN)
+            .args(["follow", "other", "a", "b"])
+            .status()
+            .unwrap()
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        Command::new(BIN).arg("nothing").status().unwrap().code(),
+        Some(2)
+    );
+}

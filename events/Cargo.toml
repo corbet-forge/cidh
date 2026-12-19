@@ -1,0 +1,30 @@
+[package]
+name = "cidh-events"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-only WITH LGPL-3.0-linking-exception"
+repository = "https://git.corbet.ch/corbet-forge/cidh"
+description = "Forge events become Jobs: record an event in a ConfigMap, follow it, start one Job from a CronJob template"
+
+[lib]
+name = "cidh_events"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cidh-events"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
