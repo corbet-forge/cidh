@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# The file of one program's release, made by the release run (`.ci/release.toml`; the tests ran on the commit). The program is the
-# argument, as directory:package:binary:
+# The files of a cidh release, made by the release run (`.ci/release.toml`: one program, the repository; the tests ran on the commit).
+# Every binary of the repository, as directory:package:binary:
+#   cfrg-serve:cfrg-serve:cfrg-serve      the webhook receiver and release upload of the cfrg bridge
 #   relay:cidh-relay:cidh-relay           the forge's webhook relay (runner wake-up, Flux poke); built without the `plain` feature
 #   events:cidh-events:cidh-events        forge events become Jobs
 #   downsync:cidh-downsync:cidh-downsync  the release and downstream hooks of the forge bridge
-#   cfrg-serve:cfrg-serve:cfrg-serve      the webhook receiver and release upload of the cfrg bridge
-# The file is one static x86_64 Linux binary (musl, linked by the toolchain's own rust-lld), named <binary>-v<version>-x86_64-unknown-linux-musl.
-# The version and the output directory come from the release run; promotion adds SHA256SUMS.
+# Each file is one static x86_64 Linux binary (musl, linked by the toolchain's own rust-lld), named <binary>-v<version>-x86_64-unknown-linux-musl,
+# where <version> is the workspace's: every package inherits it. Each package is built on its own, so its features are its own (one
+# build of several packages would unify their features). The version and the output directory come from the release run; promotion
+# adds SHA256SUMS.
 set -euo pipefail
 : "${CIDR_RELEASE_DIR:?run by the release run}"
 : "${CIDR_RELEASE_VERSION:?run by the release run}"
-program=${1:?usage: release-build.sh directory:package:binary}
+programs=(cfrg-serve:cfrg-serve:cfrg-serve relay:cidh-relay:cidh-relay events:cidh-events:cidh-events downsync:cidh-downsync:cidh-downsync)
 target=x86_64-unknown-linux-musl
 root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
@@ -49,17 +51,17 @@ if [ -z "${CC_x86_64_unknown_linux_musl:-}" ]; then
 fi
 export CC_x86_64_unknown_linux_musl
 
-package=${program#*:}; package=${package%%:*}
-# The package must say the release's version (cargo metadata follows workspace inheritance).
-version=$(cd "$work" && cargo pkgid --locked -p "$package"); version=${version##*[@#]}
-[ "$version" = "$CIDR_RELEASE_VERSION" ] || { echo "$package is version '$version', not $CIDR_RELEASE_VERSION" >&2; exit 1; }
 # The toolchain is part of what the checksum means: say which one made these files.
 rustc -vV >&2
 "$CC_x86_64_unknown_linux_musl" --version | head -n 1 >&2
 cd "$work"
-cargo build --locked --release --target "$target" -p "$package"
-for program in "$program"; do
+for program in "${programs[@]}"; do
+  package=${program#*:}; package=${package%%:*}
   bin=${program##*:}
+  # The package must say the release's version (cargo metadata follows workspace inheritance).
+  version=$(cargo pkgid --locked -p "$package"); version=${version##*[@#]}
+  [ "$version" = "$CIDR_RELEASE_VERSION" ] || { echo "$package is version '$version', not $CIDR_RELEASE_VERSION" >&2; exit 1; }
+  cargo build --locked --release --target "$target" -p "$package"
   out="$CIDR_RELEASE_DIR/$bin-v${CIDR_RELEASE_VERSION}-$target"
   install -m 0755 "$CARGO_TARGET_DIR/$target/release/$bin" "$out"
   # A release binary must be static and carry no build path.
