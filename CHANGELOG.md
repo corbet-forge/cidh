@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
+[Semantic Versioning](https://semver.org/); while it is below 1.0 a minor version may change behaviour.
+
+## [Unreleased]
+
+## [0.5.6]
+
+### Changed
+- cidh releases as one program: one version (the workspace's), the tag `v<version>`, and every binary as an artifact under its own
+  name: `cfrg-serve`, `cidh-relay`, `cidh-events` and `cidh-downsync`, each `<name>-v<version>-x86_64-unknown-linux-musl`. The
+  `cidh-*` packages inherit the workspace version (they were 0.1.0).
+- `cfrg-serve` is released from cidh from this version on. Its last release by the cfrg repository is cfrg v0.5.5 (a glibc build);
+  0.5.6 is the first cidh release of it, a static musl build of the code as it stands here.
