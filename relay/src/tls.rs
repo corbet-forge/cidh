@@ -13,10 +13,9 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use crate::core::Relay;
 use crate::http::serve_conn;
 
-// ring's provider has no post-quantum key exchange; inside the cluster that does not matter and it avoids a C toolchain build.
-#[allow(deprecated)]
-fn ring_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+// aws-lc-rs, the provider cidf already links; rustls deprecates the ring provider.
+fn aws_lc_rs_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 /// The roots of the service account's CA file only (what `curl --cacert` and Python's `cafile=` trust).
@@ -34,7 +33,7 @@ pub fn client_config(ca: &Path) -> Result<ureq::tls::TlsConfig, String> {
     }
     Ok(TlsConfig::builder()
         .root_certs(RootCerts::new_with_certs(&certs))
-        .unversioned_rustls_crypto_provider(Arc::new(ring_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(aws_lc_rs_provider()))
         .build())
 }
 
@@ -45,7 +44,7 @@ pub fn server_config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>, Strin
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{}: {e}", cert.display()))?;
     let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("{}: {e}", key.display()))?;
-    let cfg = ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+    let cfg = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| e.to_string())?
         .with_no_client_auth()

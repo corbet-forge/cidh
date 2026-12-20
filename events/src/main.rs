@@ -9,7 +9,7 @@ use cidh_events::{record, run};
 const USAGE: &str = "usage: cidh-events record|follow|run ARGS... | settings --required [--json]";
 
 fn main() -> ExitCode {
-    // The TLS provider is chosen per client (ring); nothing global to install.
+    // The TLS provider is chosen per client (aws-lc-rs); nothing global to install.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!("{USAGE}");

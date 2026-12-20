@@ -131,10 +131,9 @@ impl Kube {
     }
 }
 
-// ring's provider has no post-quantum key exchange; inside the cluster that does not matter and it avoids a C toolchain build.
-#[allow(deprecated)]
-fn ring_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+// aws-lc-rs, the provider cidf already links; rustls deprecates the ring provider.
+fn aws_lc_rs_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 fn tls_for(ca: &Path) -> Result<ureq::tls::TlsConfig, String> {
@@ -151,7 +150,7 @@ fn tls_for(ca: &Path) -> Result<ureq::tls::TlsConfig, String> {
     }
     Ok(TlsConfig::builder()
         .root_certs(RootCerts::new_with_certs(&certs))
-        .unversioned_rustls_crypto_provider(Arc::new(ring_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(aws_lc_rs_provider()))
         .build())
 }
 
