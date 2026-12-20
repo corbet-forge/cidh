@@ -20,16 +20,35 @@ checks = ["test"]
 workflow = "ci"
 command = ["ccid:run-declared-checks"]
 
-# The first release of cidh: three static x86_64 Linux binaries, cidh-relay, cidh-events and cidh-downsync, built only when a release is dispatched.
-# One release carries every program of the letter (one file per binary); the tag is `v<version>` and the workflow release.yml.
-[checks.release-build]
+# The releases of cidh, declared in `.ci/release.toml`: each program is a product of its own (tag `<program>-v<version>`), one static
+# x86_64 Linux binary built only when its release is dispatched. One check per program builds it.
+[checks.release-cidh-relay]
 kind = "commands"
-commands = [["bash", ".ci/release-build.sh"]]
-# never cached: a cached check sees only its declared environment, and the release run hands over CCID_RELEASE_*
+commands = [["bash", ".ci/release-build.sh", "relay:cidh-relay:cidh-relay"]]
+# never cached: a cached check sees only its declared environment, and the release run hands over CIDR_RELEASE_*
 cache = false
 
-[release]
-kind = "binary"
-version = "relay/Cargo.toml"
-platforms = ["linux-x86_64"]
-build = ["release-build"]
+[checks.release-cidh-events]
+kind = "commands"
+commands = [["bash", ".ci/release-build.sh", "events:cidh-events:cidh-events"]]
+# never cached: a cached check sees only its declared environment, and the release run hands over CIDR_RELEASE_*
+cache = false
+
+[checks.release-cidh-downsync]
+kind = "commands"
+commands = [["bash", ".ci/release-build.sh", "downsync:cidh-downsync:cidh-downsync"]]
+# never cached: a cached check sees only its declared environment, and the release run hands over CIDR_RELEASE_*
+cache = false
+
+[checks.release-cfrg-serve]
+kind = "commands"
+commands = [["bash", ".ci/release-build.sh", "cfrg-serve:cfrg-serve:cfrg-serve"]]
+# never cached: a cached check sees only its declared environment, and the release run hands over CIDR_RELEASE_*
+cache = false
+
+[publish]
+
+[runtime]
+tools = []
+
+[toolchain]
