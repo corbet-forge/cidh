@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["events", "relay", "downsync", "cfrgh"]
+members = ["events", "relay", "downsync", "cfrgh", "cfrg-serve"]
 
 [workspace.package]
 edition = "2021"
@@ -13,6 +13,15 @@ cfrgl = { git = "https://git.corbet.ch/corbet-forge/cfrg", branch = "main" }
 cfrgf = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+cfrgi = { git = "https://git.corbet.ch/corbet-forge/cidi", branch = "main" }
+cfrg-relay = { git = "https://git.corbet.ch/corbet-forge/cidi", branch = "main" }
+cfrgp = { git = "https://git.corbet.ch/corbet-forge/cidp", branch = "main" }
+cfrgv = { git = "https://git.corbet.ch/corbet-forge/cidv", branch = "main" }
+cidf = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
+cfgj = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
+cghb = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
+sha2 = "0.11"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
