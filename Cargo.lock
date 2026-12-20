@@ -343,7 +343,7 @@ dependencies = [
 [[package]]
 name = "cfrgg"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#286583fa34b15103a9eae20b7317a21509cc12e2"
+source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#37bb7722088f8ba2a06222e9781454d1188f0f69"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -414,7 +414,7 @@ dependencies = [
 [[package]]
 name = "cfrgv"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidv?branch=main#b889b3081d947526b20181eb04d47ed2799fecd4"
+source = "git+https://git.corbet.ch/corbet-forge/cidv?branch=main#cc9e84b1c0e749e150b9dbc4adca4fc5981369b2"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -1687,9 +1687,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libredox"
