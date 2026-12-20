@@ -96,7 +96,7 @@ const FAST: &[&str] = &["handoff"];
 /// Commands that hand an event on to the cluster (the deployment's command records it for a separate job starter, so the
 /// internet-facing service never holds the right to start a Job): their own worker, so a slow or unreachable cluster API
 /// never delays a copy or a handoff.
-const JOBS: &[&str] = &["ciswitch", "rebasered", "replicate", "store"];
+const JOBS: &[&str] = &["ciswitch", "rebasered", "replicate", "store", "storel"];
 
 /// The queue: a bounded channel per worker plus the set of keys waiting in them.
 pub struct Queue {

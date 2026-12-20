@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `cfrg-serve` `/hooks/store`: a `push` of a tag (`refs/tags/*`) plans the `storel` job (key and argument `lfs`), so the
+  deployment copies the LFS objects at once instead of at the next hourly run; tag pushes while a copy is queued are one copy.
+
 ## [0.5.6]
 
 ### Changed
