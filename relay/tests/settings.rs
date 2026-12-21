@@ -146,6 +146,9 @@ fn every_name_in_the_table_appears_in_the_configuration_or_main_source() {
         "\"CONFIRM_FIRST\"",
         "\"CONFIRM_CAP\"",
         "\"CONFIRM_TOTAL\"",
+        "\"WAKE_CONFIRM_FIRST\"",
+        "\"WAKE_CONFIRM_CAP\"",
+        "\"WAKE_CONFIRM_TOTAL\"",
     ] {
         assert!(
             config_src.contains(name),
@@ -176,5 +179,8 @@ fn every_name_in_the_table_appears_in_the_configuration_or_main_source() {
         confirm_first: 2.0,
         confirm_cap: 64.0,
         confirm_total: 300.0,
+        wake_confirm_first: 1.0,
+        wake_confirm_cap: 8.0,
+        wake_confirm_total: 0.0,
     };
 }

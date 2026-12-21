@@ -23,6 +23,11 @@ pub struct Config {
     pub confirm_first: f64,
     pub confirm_cap: f64,
     pub confirm_total: f64,
+    /// Seconds: the first re-send of the wake datagram after the first one, the cap of the doubling pause, the
+    /// bound from the first datagram (0: no confirmation, one datagram as before; the default, see `wake_policy`).
+    pub wake_confirm_first: f64,
+    pub wake_confirm_cap: f64,
+    pub wake_confirm_total: f64,
 }
 
 fn var(name: &str) -> String {
@@ -66,6 +71,12 @@ impl Config {
             confirm_first: float("CONFIRM_FIRST", 2.0)?,
             confirm_cap: float("CONFIRM_CAP", 64.0)?,
             confirm_total: float("CONFIRM_TOTAL", 300.0)?,
+            // The wake confirmation is opt-in (default 0): the deployed runner dispatcher exposes no
+            // queue-state endpoint this relay could read, so there is nothing to confirm against yet;
+            // a positive total enables the re-send loop through a `WakeProbe` (see `core::Relay::wake`).
+            wake_confirm_first: float("WAKE_CONFIRM_FIRST", 1.0)?,
+            wake_confirm_cap: float("WAKE_CONFIRM_CAP", 8.0)?,
+            wake_confirm_total: float("WAKE_CONFIRM_TOTAL", 0.0)?,
         };
         if !cfg.flux_source.is_empty() && !cfg.flux_source.contains('/') {
             return Err(format!(
@@ -79,28 +90,46 @@ impl Config {
     /// Build the confirmation retry policy from `confirm_first`, `confirm_cap`, `confirm_total`.
     /// Returns `None` when confirmation is disabled (`confirm_total <= 0.0`).
     pub fn confirm_policy(&self) -> Option<cevt::RetryPolicy> {
-        if self.confirm_total <= 0.0 || !self.confirm_total.is_finite() {
-            return None;
-        }
-        let bound = Duration::try_from_secs_f64(self.confirm_total).ok()?;
-        if bound.is_zero() {
-            return None;
-        }
-        let initial = if self.confirm_first > 0.0 && self.confirm_first.is_finite() {
-            Duration::try_from_secs_f64(self.confirm_first)
-                .unwrap_or(Duration::MAX)
-                .max(Duration::from_nanos(1))
-        } else {
-            Duration::from_nanos(1)
-        };
-        let cap = if self.confirm_cap > 0.0 && self.confirm_cap.is_finite() {
-            Duration::try_from_secs_f64(self.confirm_cap).unwrap_or(Duration::MAX)
-        } else {
-            Duration::ZERO
-        };
-        let max_wait = cap.max(initial);
-        cevt::RetryPolicy::new(initial, max_wait, bound).ok()
+        policy_from(self.confirm_first, self.confirm_cap, self.confirm_total)
     }
+
+    /// Build the wake re-send policy from `WAKE_CONFIRM_FIRST`, `WAKE_CONFIRM_CAP`, `WAKE_CONFIRM_TOTAL`.
+    /// Returns `None` when the wake confirmation is off (`wake_confirm_total <= 0.0`, the default), which
+    /// keeps `/wake` to today's single data-free datagram.
+    pub fn wake_policy(&self) -> Option<cevt::RetryPolicy> {
+        policy_from(
+            self.wake_confirm_first,
+            self.wake_confirm_cap,
+            self.wake_confirm_total,
+        )
+    }
+}
+
+/// One retry policy from its three numbers (seconds): the first wait, the cap of the doubling pause and the
+/// bound; `None` when the bound is not positive (no confirmation). A non-positive first wait clamps to 1 ns
+/// and a cap below it to the first wait, so a policy is built whenever the bound is.
+fn policy_from(first: f64, cap: f64, total: f64) -> Option<cevt::RetryPolicy> {
+    if total <= 0.0 || !total.is_finite() {
+        return None;
+    }
+    let bound = Duration::try_from_secs_f64(total).ok()?;
+    if bound.is_zero() {
+        return None;
+    }
+    let initial = if first > 0.0 && first.is_finite() {
+        Duration::try_from_secs_f64(first)
+            .unwrap_or(Duration::MAX)
+            .max(Duration::from_nanos(1))
+    } else {
+        Duration::from_nanos(1)
+    };
+    let cap = if cap > 0.0 && cap.is_finite() {
+        Duration::try_from_secs_f64(cap).unwrap_or(Duration::MAX)
+    } else {
+        Duration::ZERO
+    };
+    let max_wait = cap.max(initial);
+    cevt::RetryPolicy::new(initial, max_wait, bound).ok()
 }
 
 #[cfg(test)]
@@ -121,6 +150,10 @@ mod tests {
             confirm_first: first,
             confirm_cap: cap,
             confirm_total: total,
+            // The wake numbers do not bear on the confirmation cases below.
+            wake_confirm_first: 1.0,
+            wake_confirm_cap: 8.0,
+            wake_confirm_total: 0.0,
         }
     }
 
@@ -178,5 +211,47 @@ mod tests {
         assert_eq!(cap_below_first.initial(), Duration::from_secs(10));
         assert_eq!(cap_below_first.max_wait(), Duration::from_secs(10));
         assert_eq!(cap_below_first.bound(), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn wake_policy_is_off_by_default_and_on_when_bounded() {
+        let off = cfg_with(2.0, 64.0, 300.0);
+        assert_eq!(off.wake_policy(), None, "WAKE_CONFIRM_TOTAL defaults to 0");
+
+        let mut on = cfg_with(2.0, 64.0, 300.0);
+        on.wake_confirm_first = 1.0;
+        on.wake_confirm_cap = 8.0;
+        on.wake_confirm_total = 30.0;
+        let policy = on
+            .wake_policy()
+            .expect("a positive total enables the wake re-send");
+        assert_eq!(policy.initial(), Duration::from_secs(1));
+        assert_eq!(policy.max_wait(), Duration::from_secs(8));
+        assert_eq!(policy.bound(), Duration::from_secs(30));
+        let waits: Vec<Duration> = policy.waits().collect();
+        assert_eq!(
+            waits,
+            [
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4),
+                Duration::from_secs(8),
+                Duration::from_secs(8),
+                Duration::from_secs(7),
+            ]
+        );
+        assert_eq!(
+            waits.iter().copied().sum::<Duration>(),
+            Duration::from_secs(30)
+        );
+    }
+
+    #[test]
+    fn a_non_positive_wake_total_disables_the_wake_policy() {
+        let mut cfg = cfg_with(2.0, 64.0, 300.0);
+        cfg.wake_confirm_total = 0.0;
+        assert_eq!(cfg.wake_policy(), None);
+        cfg.wake_confirm_total = -1.0;
+        assert_eq!(cfg.wake_policy(), None);
     }
 }

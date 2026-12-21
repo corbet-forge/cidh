@@ -13,7 +13,7 @@ use relay::config::Config;
 use relay::core::{Request, Response};
 use relay::flux::{Code, Flux};
 use relay::http::{HttpForwarder, UdpWaker};
-use relay::{Forwarder, Logger, Relay, Waker};
+use relay::{Forwarder, Logger, Relay, WakeProbe, Waker};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
@@ -177,6 +177,9 @@ fn config(env: &[(&str, &str)]) -> Config {
         confirm_first: 2.0,
         confirm_cap: 64.0,
         confirm_total: 300.0,
+        wake_confirm_first: 1.0,
+        wake_confirm_cap: 8.0,
+        wake_confirm_total: 0.0,
     };
     for (k, v) in env {
         match *k {
@@ -190,6 +193,9 @@ fn config(env: &[(&str, &str)]) -> Config {
             "CONFIRM_FIRST" => cfg.confirm_first = v.parse().unwrap(),
             "CONFIRM_CAP" => cfg.confirm_cap = v.parse().unwrap(),
             "CONFIRM_TOTAL" => cfg.confirm_total = v.parse().unwrap(),
+            "WAKE_CONFIRM_FIRST" => cfg.wake_confirm_first = v.parse().unwrap(),
+            "WAKE_CONFIRM_CAP" => cfg.wake_confirm_cap = v.parse().unwrap(),
+            "WAKE_CONFIRM_TOTAL" => cfg.wake_confirm_total = v.parse().unwrap(),
             other => panic!("{other}"),
         }
     }
@@ -209,6 +215,28 @@ fn relay_with(
             b"s3cret\n",
             flux,
             waker,
+            forwarder,
+            lines.clone(),
+        ),
+        lines,
+    )
+}
+
+fn relay_with_probe(
+    env: &[(&str, &str)],
+    flux: Arc<dyn Flux>,
+    waker: Box<dyn Waker>,
+    probe: Box<dyn WakeProbe>,
+    forwarder: Box<dyn Forwarder>,
+) -> (Arc<Relay>, Arc<Lines>) {
+    let lines = Arc::new(Lines::default());
+    (
+        Relay::with_wake_probe(
+            config(env),
+            b"s3cret\n",
+            flux,
+            waker,
+            probe,
             forwarder,
             lines.clone(),
         ),
@@ -869,4 +897,326 @@ fn the_flux_client_trusts_the_service_account_ca_over_https() {
     // a server of another CA is a network failure, not an answer
     std::fs::copy(&other_ca, sa.join("ca.crt")).unwrap();
     assert!(matches!(flux.call(None).0, Code::Net(_)));
+}
+
+// ---------------------------------------------------------------------------
+// The shared confirmation loop (`cevt::run_until_confirmed`) and the bounded
+// `/wake` re-send. All clocks here are fakes; nothing sleeps for real.
+
+/// A fake `RetryClock`: `sleep` only records the wait and advances `elapsed`
+/// by it, so a whole schedule runs instantly and the sleeps can be asserted.
+#[derive(Default)]
+struct FakeClock {
+    sleeps: Vec<Duration>,
+    elapsed: Duration,
+}
+
+impl cevt::RetryClock for FakeClock {
+    fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+    fn sleep(&mut self, d: Duration) {
+        self.sleeps.push(d);
+        self.elapsed += d;
+    }
+}
+
+#[test]
+fn confirmed_after_two_pokes_reproduces_the_relay_waits_prefix() {
+    // The relay schedule's first two waits are 2 s and 4 s; the announcer is
+    // confirmed on the third read (after two re-pokes).
+    let policy = cevt::RetryPolicy::relay();
+    let mut clock = FakeClock::default();
+    let mut reads = 0u32;
+    let mut pokes: Vec<u32> = Vec::new();
+    let outcome = cevt::run_until_confirmed(
+        &policy,
+        "green",
+        &mut clock,
+        || {
+            reads += 1;
+            if reads >= 3 {
+                cevt::CheckState::Reported("green")
+            } else {
+                cevt::CheckState::Reported("old")
+            }
+        },
+        |n| pokes.push(n),
+    );
+    assert_eq!(
+        &clock.sleeps[..2],
+        [Duration::from_secs(2), Duration::from_secs(4)].as_slice(),
+        "the first waits are the [2, 4] prefix of the relay schedule"
+    );
+    assert_eq!(pokes, [1, 2], "two re-pokes before confirmation");
+    assert_eq!(
+        outcome,
+        cevt::RunOutcome::Confirmed {
+            attempts: 2,
+            elapsed: Duration::from_secs(14),
+        }
+    );
+}
+
+#[test]
+fn a_superseded_token_stops_with_no_further_poke() {
+    let policy = cevt::RetryPolicy::new(
+        Duration::from_secs(1),
+        Duration::from_secs(8),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let mut clock = FakeClock::default();
+    let mut pokes = 0u32;
+    let outcome = cevt::run_until_confirmed(
+        &policy,
+        "green",
+        &mut clock,
+        || cevt::CheckState::Superseded,
+        |_n| pokes += 1,
+    );
+    assert_eq!(pokes, 0, "supersession pokes nothing");
+    assert_eq!(clock.sleeps, [Duration::from_secs(1)]);
+    assert_eq!(
+        outcome,
+        cevt::RunOutcome::Superseded {
+            attempts: 0,
+            elapsed: Duration::from_secs(1),
+        }
+    );
+}
+
+#[test]
+fn an_exhausted_policy_returns_the_record_with_attempts_and_elapsed() {
+    // Waits 20, 40, 80, 10 (ms) sum to the 150 ms bound: four sleeps, three
+    // re-pokes, then the record. Nothing confirmed, nothing superseded.
+    let policy = cevt::RetryPolicy::new(
+        Duration::from_millis(20),
+        Duration::from_millis(80),
+        Duration::from_millis(150),
+    )
+    .unwrap();
+    let mut clock = FakeClock::default();
+    let mut pokes = 0u32;
+    let outcome = cevt::run_until_confirmed(
+        &policy,
+        "green",
+        &mut clock,
+        || cevt::CheckState::Reported("old"),
+        |_n| pokes += 1,
+    );
+    assert_eq!(pokes, 3);
+    match outcome {
+        cevt::RunOutcome::Exhausted(e) => {
+            assert_eq!(e.announced, "green");
+            assert_eq!(e.last_reported, Some("old"));
+            assert_eq!(e.attempts, 3);
+            assert_eq!(e.elapsed_ms, 150);
+        }
+        other => panic!("expected Exhausted, got {other:?}"),
+    }
+    assert_eq!(
+        clock.sleeps.iter().copied().sum::<Duration>(),
+        Duration::from_millis(150)
+    );
+}
+
+/// A `Waker` that only counts the datagrams (and where they were aimed).
+#[derive(Default)]
+struct CountWaker {
+    sent: Mutex<Vec<(String, u16)>>,
+}
+
+impl CountWaker {
+    fn count(&self) -> usize {
+        self.sent.lock().unwrap().len()
+    }
+    fn targets(&self) -> Vec<(String, u16)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+impl Waker for CountWaker {
+    fn wake(&self, host: &str, port: u16) -> Result<(), String> {
+        self.sent.lock().unwrap().push((host.to_string(), port));
+        Ok(())
+    }
+}
+
+/// A `WakeProbe` answering from a script: `waiting` on each poll, the last
+/// answer repeated once the script runs out. `None` counts as a read miss.
+struct ScriptProbe {
+    answers: Mutex<Vec<Option<bool>>>,
+    polls: Mutex<usize>,
+}
+
+impl ScriptProbe {
+    fn new(answers: Vec<Option<bool>>) -> ScriptProbe {
+        ScriptProbe {
+            answers: Mutex::new(answers),
+            polls: Mutex::new(0),
+        }
+    }
+    fn polls(&self) -> usize {
+        *self.polls.lock().unwrap()
+    }
+}
+
+impl WakeProbe for ScriptProbe {
+    fn waiting(&self) -> Option<bool> {
+        let mut n = self.polls.lock().unwrap();
+        let mut answers = self.answers.lock().unwrap();
+        *n += 1;
+        if answers.is_empty() {
+            return None;
+        }
+        let first = answers.remove(0);
+        if answers.is_empty() {
+            answers.push(first);
+        }
+        first
+    }
+}
+
+fn wake_relay(
+    env: &[(&str, &str)],
+    waker: Arc<CountWaker>,
+    probe: Arc<ScriptProbe>,
+) -> (Arc<Relay>, Arc<Lines>) {
+    relay_with_probe(
+        env,
+        Arc::new(NoFlux),
+        Box::new(CountWakerShim(waker)),
+        Box::new(ScriptProbeShim(probe)),
+        Box::new(HttpForwarder),
+    )
+}
+
+// `Box<dyn Waker>`/`Box<dyn WakeProbe>` cannot hold a second handle to the
+// counters the test asserts on, so these shims share them by `Arc`.
+struct CountWakerShim(Arc<CountWaker>);
+impl Waker for CountWakerShim {
+    fn wake(&self, host: &str, port: u16) -> Result<(), String> {
+        self.0.wake(host, port)
+    }
+}
+
+struct ScriptProbeShim(Arc<ScriptProbe>);
+impl WakeProbe for ScriptProbeShim {
+    fn waiting(&self) -> Option<bool> {
+        self.0.waiting()
+    }
+}
+
+#[test]
+fn wake_resends_until_the_dispatcher_is_no_longer_waiting() {
+    // Waiting, waiting, clear: the first datagram plus two re-sends is 3.
+    let waker = Arc::new(CountWaker::default());
+    let probe = Arc::new(ScriptProbe::new(vec![Some(true), Some(true), Some(false)]));
+    let (r, lines) = wake_relay(
+        &[
+            ("WAKE_HOST", "127.0.0.1"),
+            ("WAKE_PORT", "9"),
+            ("WAKE_CONFIRM_FIRST", "0.01"),
+            ("WAKE_CONFIRM_CAP", "0.08"),
+            ("WAKE_CONFIRM_TOTAL", "5"),
+        ],
+        waker.clone(),
+        probe.clone(),
+    );
+    // The handler itself never waits for the confirmation: it answers at once.
+    let t0 = Instant::now();
+    assert_eq!(post(&r, "/wake", "workflow_job_waiting"), 202);
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "the /wake answer does not wait for confirmation"
+    );
+    assert_eq!(
+        lines.access.lock().unwrap().as_slice(),
+        ["wake sent"],
+        "the first datagram is the access line, as before"
+    );
+    until(&lines, "three datagrams", |_| waker.count() >= 3);
+    // Settle: a confirmed wake sends nothing more and polls nothing more.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(waker.count(), 3, "exactly 3 datagrams: first + 2 re-sends");
+    assert_eq!(
+        waker.targets(),
+        vec![
+            ("127.0.0.1".to_string(), 9),
+            ("127.0.0.1".to_string(), 9),
+            ("127.0.0.1".to_string(), 9),
+        ],
+        "every datagram is the same data-free wake to WAKE_HOST:WAKE_PORT"
+    );
+    assert!(
+        !lines.has(|l| l.contains("wake unconfirmed")),
+        "a confirmed wake logs no unconfirmed line: {:?}",
+        lines.logs()
+    );
+    assert_eq!(probe.polls(), 3, "the queue was read once per check");
+}
+
+#[test]
+fn wake_with_a_zero_total_sends_exactly_one_datagram() {
+    let waker = Arc::new(CountWaker::default());
+    let probe = Arc::new(ScriptProbe::new(vec![Some(true)]));
+    let (r, _lines) = wake_relay(
+        &[
+            ("WAKE_HOST", "127.0.0.1"),
+            ("WAKE_PORT", "9"),
+            ("WAKE_CONFIRM_FIRST", "0.01"),
+            ("WAKE_CONFIRM_CAP", "0.08"),
+            ("WAKE_CONFIRM_TOTAL", "0"),
+        ],
+        waker.clone(),
+        probe.clone(),
+    );
+    assert_eq!(post(&r, "/wake", "workflow_job_waiting"), 202);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        waker.count(),
+        1,
+        "WAKE_CONFIRM_TOTAL=0: today's single send"
+    );
+    assert_eq!(probe.polls(), 0, "the queue is never read");
+}
+
+#[test]
+fn an_unconfirmed_wake_is_logged_with_attempts_and_elapsed() {
+    // Always waiting past a short bound: the loop exhausts, the answer is
+    // still 202 `woken`, and one `wake unconfirmed:` line carries the record.
+    let waker = Arc::new(CountWaker::default());
+    let probe = Arc::new(ScriptProbe::new(vec![Some(true)]));
+    let (r, lines) = wake_relay(
+        &[
+            ("WAKE_HOST", "127.0.0.1"),
+            ("WAKE_PORT", "9"),
+            ("WAKE_CONFIRM_FIRST", "0.01"),
+            ("WAKE_CONFIRM_CAP", "0.04"),
+            ("WAKE_CONFIRM_TOTAL", "0.12"),
+        ],
+        waker.clone(),
+        probe.clone(),
+    );
+    assert_eq!(post(&r, "/wake", "workflow_job_waiting"), 202);
+    until(&lines, "the wake unconfirmed line", |l| {
+        l.has(|x| x.contains("wake unconfirmed:"))
+    });
+    let line = lines
+        .logs()
+        .into_iter()
+        .find(|l| l.contains("wake unconfirmed:"))
+        .expect("one wake unconfirmed line");
+    assert!(
+        line.contains("attempts") && line.contains("elapsed_ms"),
+        "the exhausted record is exposed on the line: {line:?}"
+    );
+    let datagrams = waker.count();
+    assert!(
+        datagrams >= 2,
+        "the wake was re-sent ({datagrams} datagrams)"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(waker.count(), datagrams, "nothing is sent after the bound");
 }

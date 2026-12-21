@@ -14,5 +14,5 @@ pub mod required;
 pub mod tls;
 pub mod util;
 
-pub use core::{Forwarder, Logger, Relay, Waker};
+pub use core::{Forwarder, Logger, Relay, RelayClock, WakeProbe, Waker};
 pub use flux::{Code, Flux};

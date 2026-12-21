@@ -1,11 +1,12 @@
 //! The relay's behaviour, pure over `Flux`, `Waker`, `Forwarder` and `Logger`: `Relay::handle` maps one request to
 //! one response, and starts the confirmation of a push of `FLUX_REF` in a thread of its own.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cevt::Decision;
+use cevt::{CheckState, RetryClock as _, RunOutcome};
 use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::Sha256;
@@ -24,6 +25,53 @@ pub trait Logger: Send + Sync {
 /// The one data-free datagram of the wake-up.
 pub trait Waker: Send + Sync {
     fn wake(&self, host: &str, port: u16) -> Result<(), String>;
+}
+
+/// Whether the runner dispatcher still has a job waiting: the acknowledgement of a wake-up. The dispatcher
+/// drains `workflow_job_waiting` from the forge queue by starting work, so "no longer waiting" is the
+/// confirmed state. `None` when the queue state cannot be read: the read is a miss, never a confirmation.
+pub trait WakeProbe: Send + Sync {
+    fn waiting(&self) -> Option<bool>;
+}
+
+/// Production `WakeProbe`: the deployed runner dispatcher (socket unit at `WAKE_HOST:WAKE_PORT`) exposes no
+/// queue-state endpoint, so it reads nothing. The wake confirmation is therefore off by default
+/// (`WAKE_CONFIRM_TOTAL` 0) and `/wake` keeps its single datagram; a deployment that gains such an endpoint
+/// supplies its own probe and a positive `WAKE_CONFIRM_TOTAL`.
+pub struct NoWakeProbe;
+
+impl WakeProbe for NoWakeProbe {
+    fn waiting(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// The relay's clock for `cevt::run_until_confirmed`: elapsed since the wait started, and a real sleep.
+pub struct RelayClock {
+    start: Instant,
+}
+
+impl RelayClock {
+    pub fn new() -> RelayClock {
+        RelayClock {
+            start: Instant::now(),
+        }
+    }
+}
+
+impl Default for RelayClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl cevt::RetryClock for RelayClock {
+    fn elapsed(&self) -> Duration {
+        self.start.elapsed()
+    }
+    fn sleep(&mut self, d: Duration) {
+        std::thread::sleep(d);
+    }
 }
 
 /// The signed forward to Argo CD: the status code, or the name of the network error.
@@ -74,6 +122,7 @@ pub struct Relay {
     secret: Vec<u8>,
     flux: Arc<dyn Flux>,
     waker: Box<dyn Waker>,
+    wake_probe: Box<dyn WakeProbe>,
     forwarder: Box<dyn Forwarder>,
     logger: Arc<dyn Logger>,
     /// The newest push of each ref that waits for its confirmation (ref -> token); a newer push replaces the entry.
@@ -89,11 +138,34 @@ impl Relay {
         forwarder: Box<dyn Forwarder>,
         logger: Arc<dyn Logger>,
     ) -> Arc<Relay> {
+        Self::with_wake_probe(
+            cfg,
+            secret,
+            flux,
+            waker,
+            Box::new(NoWakeProbe),
+            forwarder,
+            logger,
+        )
+    }
+
+    /// As `new`, with the queue-state reader the wake confirmation polls: `NoWakeProbe` in production today
+    /// (confirmation off by default), a fake in the proofs.
+    pub fn with_wake_probe(
+        cfg: Config,
+        secret: &[u8],
+        flux: Arc<dyn Flux>,
+        waker: Box<dyn Waker>,
+        wake_probe: Box<dyn WakeProbe>,
+        forwarder: Box<dyn Forwarder>,
+        logger: Arc<dyn Logger>,
+    ) -> Arc<Relay> {
         Arc::new(Relay {
             cfg,
             secret: secret.trim_ascii().to_vec(),
             flux,
             waker,
+            wake_probe,
             forwarder,
             logger,
             pending: Mutex::new(HashMap::new()),
@@ -147,59 +219,128 @@ impl Relay {
     }
 
     /// Until the GitRepository reports `after` (a newer push of the ref is its own wait and ends this one): read, and on a miss poke again.
+    /// One shared loop (`cevt::run_until_confirmed`): the `read_state` closure reports the revision (the announced
+    /// state is the pushed commit), a superseded token, or a miss; the `poke` closure re-pokes Flux. A fatal
+    /// 403/404 read keeps its FAILED line and ends the wait at once (as superseded), with no poke. The outcome
+    /// lines are the old loop's, byte for byte — the exhausted one gains `attempts`/`elapsed_ms` at its end.
     pub fn flux_confirm(&self, git_ref: &str, after: &str, token: u64) {
         let cfg = &self.cfg;
         let Some(policy) = cfg.confirm_policy() else {
             return;
         };
         let short: String = after.chars().take(12).collect();
-        let t0 = Instant::now();
-        let mut tries = 0u32;
-        loop {
-            let elapsed = t0.elapsed();
-            let wait = policy.next_wait(tries, elapsed).unwrap_or(Duration::ZERO);
-            let last = policy.wait_for(tries) >= policy.bound().saturating_sub(elapsed);
-            std::thread::sleep(wait);
-            if self.pending().get(git_ref) != Some(&token) {
-                return self.logger.log(&format!(
-                    "confirm {git_ref} {short}: ended, a newer push of the ref took over"
+        let mut clock = RelayClock::new();
+        // Shared between the two closures (`run_until_confirmed` owns both): the last read, for the `poked again`
+        // line and the exhausted line, and whether a fatal read already logged its FAILED line.
+        let last: RefCell<(Code, String)> =
+            RefCell::new((Code::Net("unused".into()), String::new()));
+        let poke_failed = RefCell::new(false);
+        let outcome = cevt::run_until_confirmed(
+            &policy,
+            after.to_string(),
+            &mut clock,
+            || {
+                if self.pending().get(git_ref) != Some(&token) {
+                    return CheckState::Superseded;
+                }
+                let (code, rev) = self.flux_revision();
+                if code == Code::Http(403) || code == Code::Http(404) {
+                    *poke_failed.borrow_mut() = true;
+                    self.logger.log(&format!(
+                        "confirm {git_ref} {short}: FAILED, flux {} cannot be read ({code}): no Role with get, or no such GitRepository",
+                        cfg.flux_source
+                    ));
+                    return CheckState::Superseded;
+                }
+                if code != Code::Http(200) {
+                    *last.borrow_mut() = (code, rev);
+                    return CheckState::Unavailable;
+                }
+                let commit = revision_commit(&rev).to_string();
+                *last.borrow_mut() = (code, rev);
+                CheckState::Reported(commit)
+            },
+            |_tries| {
+                let (code, rev) = last.borrow().clone();
+                let poked = self.flux_fetch(after);
+                self.logger.log(&format!(
+                    "confirm {git_ref} {short}: flux {} reports {} ({code}), poked again: {poked}",
+                    cfg.flux_source,
+                    py_repr(&rev)
                 ));
-            }
-            let (code, rev) = self.flux_revision();
-            let confirmed = code == Code::Http(200) && revision_commit(&rev) == after;
-            let decision = policy.decide(tries, t0.elapsed(), confirmed);
-            if decision == Decision::Done {
+            },
+        );
+        let last = last.into_inner();
+        let poke_failed = poke_failed.into_inner();
+        match outcome {
+            RunOutcome::Confirmed { attempts, .. } => {
                 let mut pending = self.pending();
                 if pending.get(git_ref) == Some(&token) {
                     pending.remove(git_ref);
                 }
                 drop(pending);
-                return self.logger.log(&format!(
-                    "confirm {git_ref} {short}: flux {} reports {rev} after {tries} more poke(s), {:.1} s",
+                self.logger.log(&format!(
+                    "confirm {git_ref} {short}: flux {} reports {} after {attempts} more poke(s), {:.1} s",
                     cfg.flux_source,
-                    t0.elapsed().as_secs_f64()
+                    last.1,
+                    clock.elapsed().as_secs_f64()
                 ));
             }
-            if code == Code::Http(403) || code == Code::Http(404) {
-                return self.logger.log(&format!(
-                    "confirm {git_ref} {short}: FAILED, flux {} cannot be read ({code}): no Role with get, or no such GitRepository",
-                    cfg.flux_source
+            RunOutcome::Superseded { .. } => {
+                if poke_failed {
+                    return;
+                }
+                self.logger.log(&format!(
+                    "confirm {git_ref} {short}: ended, a newer push of the ref took over"
                 ));
             }
-            if last || decision == Decision::GiveUp {
-                return self.logger.log(&format!(
-                    "confirm {git_ref} {short}: FAILED after {} s and {tries} more poke(s): flux {} still reports {} ({code}); only its interval will fetch now",
-                    t0.elapsed().as_secs_f64().round_ties_even() as i64,
+            RunOutcome::Exhausted(e) => {
+                let (code, rev) = &last;
+                self.logger.log(&format!(
+                    "confirm {git_ref} {short}: FAILED after {} s and {} more poke(s): flux {} still reports {} ({code}); only its interval will fetch now (attempts {}, elapsed_ms {})",
+                    (e.elapsed_ms as f64 / 1000.0).round_ties_even() as i64,
+                    e.attempts,
                     cfg.flux_source,
-                    py_repr(&rev)
+                    py_repr(rev),
+                    e.attempts,
+                    e.elapsed_ms,
                 ));
             }
-            tries += 1;
-            let poked = self.flux_fetch(after);
+        }
+    }
+
+    /// Re-send the wake datagram until the dispatcher is no longer waiting (`cevt::run_until_confirmed` over
+    /// `wake_policy`; the announced state is `false`, not waiting). Runs in its own thread, like `flux_confirm`:
+    /// the `/wake` answer never waits for it. Confirmed: nothing more to say (the first datagram was answered
+    /// `202 woken`). Exhausted: one `wake unconfirmed:` line with the record; the datagram was sent and the
+    /// dispatcher's forge-queue fallback remains the net. An unreadable probe is a miss (`Unavailable`), never
+    /// a supersession, so this loop has no superseded arm to log.
+    fn wake_confirm(self: &Arc<Self>) {
+        let Some(policy) = self.cfg.wake_policy() else {
+            return;
+        };
+        let (host, port) = (self.cfg.wake_host.clone(), self.cfg.wake_port);
+        let mut clock = RelayClock::new();
+        let outcome = cevt::run_until_confirmed(
+            &policy,
+            false,
+            &mut clock,
+            || match self.wake_probe.waiting() {
+                Some(false) => CheckState::Reported(false),
+                Some(true) => CheckState::Reported(true),
+                None => CheckState::Unavailable,
+            },
+            |_attempts| {
+                if let Err(name) = self.waker.wake(&host, port) {
+                    self.logger
+                        .log(&format!("wake unconfirmed: resend not sent: {name}"));
+                }
+            },
+        );
+        if let RunOutcome::Exhausted(e) = outcome {
             self.logger.log(&format!(
-                "confirm {git_ref} {short}: flux {} reports {} ({code}), poked again: {poked}",
-                cfg.flux_source,
-                py_repr(&rev)
+                "wake unconfirmed: still waiting after {} resend(s) (attempts {}, elapsed_ms {})",
+                e.attempts, e.attempts, e.elapsed_ms
             ));
         }
     }
@@ -223,7 +364,9 @@ impl Relay {
     }
 
     /// Forgejo's system webhook for `workflow_job_waiting`. Unsigned on purpose: the wake carries no data and no authority.
-    fn wake(&self, req: &Request, peer: &str) -> Response {
+    /// One data-free datagram now; when `WAKE_CONFIRM_TOTAL` is positive, `wake_confirm` re-sends on its own
+    /// thread until the dispatcher is no longer waiting (the answer never waits for it, `202 woken` either way).
+    fn wake(self: &Arc<Self>, req: &Request, peer: &str) -> Response {
         let Some(n) = req.length else {
             return reply(400, "bad length");
         };
@@ -242,6 +385,10 @@ impl Relay {
             return reply(502, "wake not sent");
         }
         self.logger.access(peer, "wake sent");
+        if self.cfg.wake_policy().is_some() {
+            let me = Arc::clone(self);
+            std::thread::spawn(move || me.wake_confirm());
+        }
         reply(202, "woken")
     }
 
