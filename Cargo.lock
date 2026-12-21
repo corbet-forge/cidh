@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "cfrg-serve"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -367,7 +367,7 @@ dependencies = [
 
 [[package]]
 name = "cfrgh"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-downsync"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "cidf",
  "getrandom 0.4.4",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-events"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "rcgen",
  "rustls",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-relay"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "cevt",
  "hmac 0.12.1",

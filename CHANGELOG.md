@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.7]
+
 ### Added
 - `cidh-downsync lock-refresh` (the spool) and `cidh-downsync lockrefresh OWNER/REPO TAG` (the `/hooks/lockrefresh`
   hook): on a published release, dispatch `lock-refresh.yml` in the dependents of the released crate — a port of the
