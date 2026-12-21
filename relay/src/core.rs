@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cevt::Decision;
 use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::Sha256;
@@ -148,22 +149,26 @@ impl Relay {
     /// Until the GitRepository reports `after` (a newer push of the ref is its own wait and ends this one): read, and on a miss poke again.
     pub fn flux_confirm(&self, git_ref: &str, after: &str, token: u64) {
         let cfg = &self.cfg;
+        let Some(policy) = cfg.confirm_policy() else {
+            return;
+        };
         let short: String = after.chars().take(12).collect();
         let t0 = Instant::now();
-        let mut delay = cfg.confirm_first;
         let mut tries = 0u32;
-        let left = |t0: &Instant| cfg.confirm_total - t0.elapsed().as_secs_f64();
         loop {
-            let wait = delay.min(left(&t0));
-            let last = delay >= left(&t0);
-            std::thread::sleep(Duration::from_secs_f64(wait.max(0.0)));
+            let elapsed = t0.elapsed();
+            let wait = policy.next_wait(tries, elapsed).unwrap_or(Duration::ZERO);
+            let last = policy.wait_for(tries) >= policy.bound().saturating_sub(elapsed);
+            std::thread::sleep(wait);
             if self.pending().get(git_ref) != Some(&token) {
                 return self.logger.log(&format!(
                     "confirm {git_ref} {short}: ended, a newer push of the ref took over"
                 ));
             }
             let (code, rev) = self.flux_revision();
-            if code == Code::Http(200) && revision_commit(&rev) == after {
+            let confirmed = code == Code::Http(200) && revision_commit(&rev) == after;
+            let decision = policy.decide(tries, t0.elapsed(), confirmed);
+            if decision == Decision::Done {
                 let mut pending = self.pending();
                 if pending.get(git_ref) == Some(&token) {
                     pending.remove(git_ref);
@@ -181,7 +186,7 @@ impl Relay {
                     cfg.flux_source
                 ));
             }
-            if last {
+            if last || decision == Decision::GiveUp {
                 return self.logger.log(&format!(
                     "confirm {git_ref} {short}: FAILED after {} s and {tries} more poke(s): flux {} still reports {} ({code}); only its interval will fetch now",
                     t0.elapsed().as_secs_f64().round_ties_even() as i64,
@@ -196,7 +201,6 @@ impl Relay {
                 cfg.flux_source,
                 py_repr(&rev)
             ));
-            delay = (delay * 2.0).min(cfg.confirm_cap);
         }
     }
 
@@ -280,7 +284,7 @@ impl Relay {
         if !cfg.flux_source.is_empty()
             && payload.get("ref").and_then(Value::as_str) == Some(cfg.flux_ref.as_str())
         {
-            let token = if cfg.confirm_total > 0.0 {
+            let token = if cfg.confirm_policy().is_some() {
                 self.flux_expect(&cfg.flux_ref, &full)
             } else {
                 None

@@ -20,6 +20,7 @@ cfrgv = { git = "https://git.corbet.ch/corbet-forge/cidv", branch = "main" }
 cidf = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cfgj = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cghb = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
+cevt = { git = "https://git.corbet.ch/corbet-infra/chqe.git", branch = "main" }
 sha2 = "0.11"
 tempfile = "3"
 

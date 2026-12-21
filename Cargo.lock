@@ -252,6 +252,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cevt"
+version = "0.1.0"
+source = "git+https://git.corbet.ch/corbet-infra/chqe.git?branch=main#9d6a87e98a66077ed1d6e1d85ca338d66c50dd16"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -512,6 +521,7 @@ dependencies = [
 name = "cidh-relay"
 version = "0.5.6"
 dependencies = [
+ "cevt",
  "hmac 0.12.1",
  "rcgen",
  "rustls",
