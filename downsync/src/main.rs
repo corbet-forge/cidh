@@ -6,13 +6,23 @@ use cidf::http::{Client, Redirects, Settings};
 use downsync::dispatch::{self, Config, Out, USER_AGENT as DISPATCH_AGENT};
 use downsync::enroll;
 use downsync::hook::{self, Paths, Transports};
+use downsync::lock_refresh;
 
-const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | settings --required [--json]";
+const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | lock-refresh | lockrefresh OWNER/REPO TAG | settings --required [--json]";
 
 fn client(secs: u64) -> Arc<Client> {
     Arc::new(Client::with(Settings {
         user_agent: DISPATCH_AGENT.into(),
         timeout: Duration::from_secs(secs),
+        redirects: Redirects::None,
+        ..Settings::default()
+    }))
+}
+
+fn lock_refresh_client() -> Arc<Client> {
+    Arc::new(Client::with(Settings {
+        user_agent: lock_refresh::USER_AGENT.into(),
+        timeout: Duration::from_secs(30),
         redirects: Redirects::None,
         ..Settings::default()
     }))
@@ -65,6 +75,20 @@ fn main() -> ExitCode {
             rest,
             &mut o,
         ),
+        "lock-refresh" => {
+            let get = |name: &str| std::env::var(name).ok();
+            hook::lock_refresh_spool(&*lock_refresh_client(), &get, &mut o)
+        }
+        "lockrefresh" => {
+            let get = |name: &str| std::env::var(name).ok();
+            hook::lockrefresh(
+                &*lock_refresh_client(),
+                &Paths::from_env(),
+                rest,
+                &get,
+                &mut o,
+            )
+        }
         "enroll" => match rest.first().map(String::as_str) {
             Some("hook") => {
                 hook::enroll_hook(enroll_client(), &Paths::from_env(), &rest[1..], &mut o)

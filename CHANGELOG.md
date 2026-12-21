@@ -7,6 +7,10 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `cidh-downsync lock-refresh` (the spool) and `cidh-downsync lockrefresh OWNER/REPO TAG` (the `/hooks/lockrefresh`
+  hook): on a published release, dispatch `lock-refresh.yml` in the dependents of the released crate — a port of the
+  old `release-lock-refresh.sh` and its `lockrefresh.sh` wrapper over cidf's `http::Http`, with no compiled-in forge
+  address, spool or catalog.
 - `cidh-downsync enroll check|apply|prune` and `cidh-downsync enroll hook OWNER/REPO [AFTER]`: the enrollment of the one
   dispatch token (a port of the old Python `downsync-enroll` and its `/hooks/enroll` wrapper) over cidf's `http::Http`, with no
   compiled-in forge address, host list or commit identity; the manual secret file still goes through the `sops` binary.

@@ -20,6 +20,9 @@ fn dummy(name: &str) -> String {
         "DOWNSYNC_COMMIT_NAME" => "Example Maintainer".into(),
         "DOWNSYNC_COMMIT_EMAIL" => "maint@example.invalid".into(),
         "DOWNSYNC_HANDOFF_TARGET" => "user@release.example".into(),
+        "RELEASE_LOCK_REFRESH_SPOOL" => "/nonexistent/spool".into(),
+        "RP_CATALOG" => "/nonexistent/release-catalog.json".into(),
+        "RELEASE_LOCK_REFRESH_API" => "https://forge.example/api/v1".into(),
         other => panic!("no dummy value for {other}"),
     }
 }
@@ -197,4 +200,70 @@ fn nothing_else_is_required() {
     for r in REQUIRED {
         assert!(!optional.contains(&r.name), "{}", r.name);
     }
+}
+
+#[test]
+fn lock_refresh_builds_with_all_its_settings_and_refuses_without_each() {
+    use downsync::hook::lock_refresh_spool;
+    use downsync::lock_refresh::LockRefreshConfig;
+    let names = for_command("lock-refresh");
+    for want in [
+        "RELEASE_LOCK_REFRESH_SPOOL",
+        "RP_CATALOG",
+        "RELEASE_LOCK_REFRESH_API",
+    ] {
+        assert!(names.contains(&want), "lock-refresh needs {want}");
+    }
+    let cfg = LockRefreshConfig::from_lookup(
+        &lookup(&names),
+        lookup(&names)("RELEASE_LOCK_REFRESH_API").unwrap(),
+        "/nonexistent/release-catalog.json".into(),
+        None,
+    );
+    assert!(cfg.is_ok(), "{cfg:?}");
+    struct NoCall;
+    impl cidf::http::Http for NoCall {
+        fn send(&self, _r: &cidf::http::Request) -> cidf::Result<cidf::http::Response> {
+            panic!("a refused spool command made a request")
+        }
+    }
+    for missing in &names {
+        let some: Vec<&str> = names.iter().filter(|n| *n != missing).copied().collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let get = lookup(&some);
+        let status = lock_refresh_spool(
+            &NoCall,
+            &get,
+            &mut downsync::dispatch::Out {
+                out: &mut out,
+                err: &mut err,
+            },
+        );
+        assert_eq!(status, 1, "lock-refresh without {missing}");
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains(missing),
+            "lock-refresh without {missing}: {err}"
+        );
+    }
+    // lockrefresh (hook mode) needs the hooks' API base; its catalog falls back to the hooks file.
+    let hook_names = for_command("lockrefresh");
+    assert!(
+        hook_names.contains(&"DOWNSYNC_FORGE_API"),
+        "lockrefresh needs DOWNSYNC_FORGE_API"
+    );
+    assert!(
+        !hook_names.contains(&"RP_CATALOG"),
+        "lockrefresh catalog has the hooks fallback"
+    );
+    assert!(!hook_names.contains(&"RELEASE_LOCK_REFRESH_SPOOL"));
+    // The hooks paths build either way: without RP_CATALOG the catalog is the hooks directory file.
+    let mut names2 = hook_names.clone();
+    names2.push("DOWNSYNC_FORGE_HOSTS");
+    names2.push("DOWNSYNC_CATALOG_REPO");
+    let paths = Paths::from_lookup(&lookup(&names2));
+    assert_eq!(
+        paths.release_catalog,
+        std::path::PathBuf::from("/hooks/release-catalog.json")
+    );
 }

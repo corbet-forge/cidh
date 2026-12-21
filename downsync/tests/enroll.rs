@@ -1399,6 +1399,7 @@ fn hook_paths(rig: &Rig) -> Paths {
         work: rig.base.join("work"),
         shm: rig.base.join("shm"),
         api: API.into(),
+        release_catalog: rig.base.join("hooks/release-catalog.json"),
         forge_hosts: vec![
             "https://git.example/".into(),
             "https://forge.example/".into(),

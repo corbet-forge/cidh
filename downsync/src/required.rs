@@ -43,8 +43,35 @@ pub const CREDENTIALS_DIRECTORY: Required = Required {
 /// `DOWNSYNC_FORGE_API`: the Forgejo API base of the hooks (or `FORGEJO_URL`).
 pub const DOWNSYNC_FORGE_API: Required = Required {
     name: "DOWNSYNC_FORGE_API",
-    commands: &["downsync", "handoff", "enroll", "enroll hook"],
+    commands: &[
+        "downsync",
+        "handoff",
+        "enroll",
+        "enroll hook",
+        "lockrefresh",
+    ],
     what: "names the Forgejo API base (or FORGEJO_URL), for example https://forge.example/api/v1; there is no default",
+};
+
+/// `RELEASE_LOCK_REFRESH_SPOOL`: the spool directory of the `lock-refresh` command.
+pub const RELEASE_LOCK_REFRESH_SPOOL: Required = Required {
+    name: "RELEASE_LOCK_REFRESH_SPOOL",
+    commands: &["lock-refresh"],
+    what: "names the spool directory; there is no default",
+};
+
+/// `RP_CATALOG`: the release catalog JSON file of the lock refresh.
+pub const RP_CATALOG: Required = Required {
+    name: "RP_CATALOG",
+    commands: &["lock-refresh"],
+    what: "names the release catalog JSON file; there is no default for lock-refresh (lockrefresh falls back to <DOWNSYNC_HOOKS>/release-catalog.json)",
+};
+
+/// `RELEASE_LOCK_REFRESH_API`: the Forgejo API base of the `lock-refresh` command.
+pub const RELEASE_LOCK_REFRESH_API: Required = Required {
+    name: "RELEASE_LOCK_REFRESH_API",
+    commands: &["lock-refresh"],
+    what: "names the Forgejo API base, for example https://forge.example/api/v1; there is no default",
 };
 
 /// `DOWNSYNC_CATALOG_REPO`: `owner/repo` holding the live catalog.
@@ -86,6 +113,9 @@ pub const REQUIRED: &[Required] = &[
     DOWNSYNC_COMMIT_NAME,
     DOWNSYNC_COMMIT_EMAIL,
     DOWNSYNC_HANDOFF_TARGET,
+    RELEASE_LOCK_REFRESH_SPOOL,
+    RP_CATALOG,
+    RELEASE_LOCK_REFRESH_API,
 ];
 
 /// The `settings` subcommand: `--required` lists every required setting's name, one per line;

@@ -36,6 +36,7 @@ fn paths(catalog_repo: &str, target: &str) -> Paths {
         work: dir.join("work"),
         shm: dir.join("shm"),
         api: "http://forge.invalid/api/v1".into(),
+        release_catalog: dir.join("release-catalog.json"),
         forge_hosts: vec![
             "https://git.example/".into(),
             "https://forge.example/".into(),

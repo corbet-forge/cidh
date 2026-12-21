@@ -13,6 +13,7 @@ use cidf::http::{Http, Method, Request};
 
 use crate::dispatch::{self, Config, Out};
 use crate::enroll;
+use crate::lock_refresh::{self, LockRefreshConfig};
 use crate::required;
 
 #[derive(Clone, Debug)]
@@ -31,6 +32,8 @@ pub struct Paths {
     pub api: String,
     /// `DOWNSYNC_FORGE_HOSTS`: the primary forge's URL prefixes, each ending in `/`.
     pub forge_hosts: Vec<String>,
+    /// `RP_CATALOG` when set, else `<hooks>/release-catalog.json`: the release catalog of the lock refresh.
+    pub release_catalog: PathBuf,
     /// `owner/repo` holding `configs/ci/downsync.json`, the live catalog.
     pub catalog_repo: String,
     /// The user and address of the release host.
@@ -60,6 +63,10 @@ impl Paths {
             work: var("DOWNSYNC_WORK", "/work").into(),
             shm: var("DOWNSYNC_SHM", "/dev/shm").into(),
             api: var(required::DOWNSYNC_FORGE_API.name, ""),
+            release_catalog: match get(required::RP_CATALOG.name).filter(|v| !v.is_empty()) {
+                Some(c) => c.into(),
+                None => PathBuf::from(var("DOWNSYNC_HOOKS", "/hooks")).join("release-catalog.json"),
+            },
             forge_hosts: crate::dispatch::Config::forge_hosts_from(
                 &get(required::DOWNSYNC_FORGE_HOSTS.name).unwrap_or_default(),
             ),
@@ -408,4 +415,84 @@ pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut 
         rc = 1;
     }
     rc
+}
+
+/// `/hooks/lockrefresh`: `OWNER/REPO TAG`. One published release, handled in-process: the dependents of the
+/// released crate get their `lock-refresh.yml` dispatched. The API base is the hooks' (`DOWNSYNC_FORGE_API`, or
+/// `FORGEJO_URL` where that is set), falling back to `RELEASE_LOCK_REFRESH_API`; the catalog is `RP_CATALOG`,
+/// else `<DOWNSYNC_HOOKS>/release-catalog.json`; the credentials are the hooks credentials directory.
+/// A wrong number of arguments exits 2.
+pub fn lockrefresh(
+    http: &dyn Http,
+    paths: &Paths,
+    args: &[String],
+    get: &dyn Fn(&str) -> Option<String>,
+    o: &mut Out,
+) -> i32 {
+    if args.len() != 2 {
+        o.log_err_raw(&format!(
+            "lockrefresh: expected OWNER/REPO TAG, got {} argument(s)",
+            args.len()
+        ));
+        return 2;
+    }
+    let api = get("FORGEJO_URL")
+        .filter(|v| !v.is_empty())
+        .or_else(|| get(required::DOWNSYNC_FORGE_API.name).filter(|v| !v.is_empty()))
+        .or_else(|| get(required::RELEASE_LOCK_REFRESH_API.name).filter(|v| !v.is_empty()))
+        .unwrap_or_default();
+    let cfg = match LockRefreshConfig::from_lookup(
+        get,
+        api,
+        paths.release_catalog.clone(),
+        Some(paths.credentials.clone()),
+    ) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            o.log_err_raw(&e);
+            return 1;
+        }
+    };
+    lock_refresh::handle_one(http, &cfg, &args[0], &args[1], o);
+    0
+}
+
+/// The `lock-refresh` spool command: handle every request in `RELEASE_LOCK_REFRESH_SPOOL` once each. Its API
+/// base is `RELEASE_LOCK_REFRESH_API`, its catalog is `RP_CATALOG`, its credentials are
+/// `CREDENTIALS_DIRECTORY`; all three are required with no default.
+pub fn lock_refresh_spool(
+    http: &dyn Http,
+    get: &dyn Fn(&str) -> Option<String>,
+    o: &mut Out,
+) -> i32 {
+    let spool = match get(required::RELEASE_LOCK_REFRESH_SPOOL.name).filter(|v| !v.is_empty()) {
+        Some(s) => PathBuf::from(s),
+        None => {
+            let r = &required::RELEASE_LOCK_REFRESH_SPOOL;
+            o.log_err_raw(&format!("{}: {}", r.name, r.what));
+            return 1;
+        }
+    };
+    let catalog = match get(required::RP_CATALOG.name).filter(|v| !v.is_empty()) {
+        Some(c) => PathBuf::from(c),
+        None => {
+            let r = &required::RP_CATALOG;
+            o.log_err_raw(&format!("{}: {}", r.name, r.what));
+            return 1;
+        }
+    };
+    let credentials = get(required::CREDENTIALS_DIRECTORY.name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let api = get(required::RELEASE_LOCK_REFRESH_API.name)
+        .filter(|v| !v.is_empty())
+        .unwrap_or_default();
+    let cfg = match LockRefreshConfig::from_lookup(get, api, catalog, credentials) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            o.log_err_raw(&e);
+            return 1;
+        }
+    };
+    lock_refresh::run_spool(http, &cfg, &spool, o)
 }
