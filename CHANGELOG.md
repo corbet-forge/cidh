@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `cidh-events`: support the `storel` kind in `record` (`storel` or `storel <arg>`, writing key `storel`) and `follow`
+  (`STORE_PREFIXES=lfs`), coalescing independently from `store`.
 - `cfrg-serve` `/hooks/store`: a `push` of a tag (`refs/tags/*`) plans the `storel` job (key and argument `lfs`), so the
   deployment copies the LFS objects at once instead of at the next hourly run; tag pushes while a copy is queued are one copy.
 

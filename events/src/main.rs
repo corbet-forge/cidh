@@ -70,7 +70,7 @@ fn cmd_follow(args: &[String]) -> i32 {
     let fixed = args.get(4).map_or("", String::as_str);
     if !matches!(
         kind.as_str(),
-        "replicate" | "rebasered" | "ciswitch" | "store"
+        "replicate" | "rebasered" | "ciswitch" | "store" | "storel"
     ) {
         eprintln!("eventjobs: unknown kind {kind}");
         return 2;

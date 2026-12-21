@@ -666,3 +666,120 @@ fn record_without_a_template_label_refuses_before_any_request() {
     );
     assert!(f.log.lock().unwrap().is_empty());
 }
+
+#[test]
+fn record_key_and_value_storel_and_store() {
+    use cidh_events::record::{USAGE as RECORD_USAGE, key_and_value};
+
+    let ts = 1_766_131_995;
+    let stamp = "2025-12-19T08:13:15Z";
+    assert_eq!(
+        key_and_value(&["storel".into()], ts),
+        Ok(("storel".into(), stamp.into()))
+    );
+    assert_eq!(
+        key_and_value(&["storel".into(), "lfs".into()], ts),
+        Ok(("storel".into(), stamp.into()))
+    );
+    let err = key_and_value(&["storel".into(), "lfs".into(), "extra".into()], ts).unwrap_err();
+    assert_eq!(err.code, 2);
+    assert_eq!(err.message, RECORD_USAGE);
+    let err = key_and_value(&["store".into(), "extra".into()], ts).unwrap_err();
+    assert_eq!(err.code, 2);
+    assert_eq!(err.message, RECORD_USAGE);
+}
+
+#[test]
+fn record_storel_writes_key_and_formats_output() {
+    let sa = sa_dir("storel-record");
+    let (f, data) = fake(json!({}));
+
+    let out = record(&f, &sa, &["storel", "lfs"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "event-record: storel (lfs)\n"
+    );
+    let stamp1 = data.lock().unwrap()["storel"].as_str().unwrap().to_string();
+    assert_eq!(stamp1.len(), 20, "{stamp1}");
+    assert!(stamp1.ends_with('Z'), "{stamp1}");
+
+    let out = record(&f, &sa, &["storel"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "event-record: storel\n"
+    );
+    let stamp2 = data.lock().unwrap()["storel"].as_str().unwrap().to_string();
+    assert_eq!(stamp2.len(), 20, "{stamp2}");
+    assert!(stamp2.ends_with('Z'), "{stamp2}");
+
+    let log = f.log.lock().unwrap();
+    assert_eq!(
+        log[0],
+        format!("PATCH {P}/eventjobs {{\"data\":{{\"storel\":\"{stamp1}\"}}}}")
+    );
+    assert_eq!(
+        log[1],
+        format!("PATCH {P}/eventjobs {{\"data\":{{\"storel\":\"{stamp2}\"}}}}")
+    );
+    drop(log);
+
+    let out = record(&f, &sa, &["storel", "lfs", "extra"]);
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn follow_store_and_storel_are_independent() {
+    let sa = sa_dir("storel-follow");
+    let (f, data) = fake(json!({}));
+
+    assert!(record(&f, &sa, &["store"]).status.success());
+    assert!(record(&f, &sa, &["storel", "lfs"]).status.success());
+    assert_eq!(keys(&data), vec!["store", "storel"]);
+
+    let r = follow(
+        &f,
+        &sa,
+        "storel",
+        &["storel", "forgejo", "cfrg-store", "STORE_PREFIXES", "lfs"],
+    );
+    wanted(&r, "forgejo cfrg-store STORE_PREFIXES lfs");
+    assert_eq!(keys(&data), vec!["store"], "storel touched store");
+    {
+        let log = f.log.lock().unwrap();
+        assert!(
+            log.iter().any(|l| l
+                == &format!(
+                    "PATCH {P}/eventjobs [{{\"op\":\"remove\",\"path\":\"/data/storel\"}}]"
+                )),
+            "expected /data/storel remove patch in {log:?}"
+        );
+    }
+
+    assert!(record(&f, &sa, &["storel", "lfs"]).status.success());
+    assert_eq!(keys(&data), vec!["store", "storel"]);
+
+    let r = follow(
+        &f,
+        &sa,
+        "store",
+        &[
+            "store",
+            "forgejo",
+            "cfrg-store",
+            "STORE_PREFIXES",
+            "packages",
+        ],
+    );
+    wanted(&r, "forgejo cfrg-store STORE_PREFIXES packages");
+    assert_eq!(keys(&data), vec!["storel"], "store touched storel");
+}

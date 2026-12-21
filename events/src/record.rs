@@ -1,7 +1,8 @@
 //! `cidh-events record KIND [OWNER/REPO]`: the command of cfrg-serve's `/hooks/replicate`, `/hooks/rebasered`,
 //! `/hooks/ciswitch` and `/hooks/store`. It only RECORDS the event: one key in the ConfigMap named by
 //! `CIDH_EVENTS_CONFIGMAP` in `CIDH_EVENTS_NAMESPACE` (for example forge-bridge/eventjobs; a JSON merge patch).
-//! Keys: `store` (value: the time of the last event), and
+//! Keys: `store` and `storel` (value: the time of the last event; `storel` accepts an optional second argument
+//! such as `lfs` from `cfrg-serve` `/hooks/store`), and
 //! `<kind>.<16 hex of sha256(OWNER/REPO)>` for replicate, rebasered and ciswitch (value: OWNER/REPO).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,10 +13,10 @@ use crate::kube::Kube;
 use crate::names::{key_for, utc_stamp, valid_repo};
 use crate::settings::Settings;
 
-pub const USAGE: &str =
-    "usage: cidh-events record store | cidh-events record replicate|rebasered|ciswitch OWNER/REPO";
+pub const USAGE: &str = "usage: cidh-events record store|storel | cidh-events record replicate|rebasered|ciswitch OWNER/REPO";
 
 /// What went wrong: the exit code and the message for stderr.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Failure {
     pub code: i32,
     pub message: String,
@@ -33,6 +34,7 @@ pub fn key_and_value(args: &[String], now_secs: u64) -> Result<(String, String),
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["store"] => Ok(("store".to_string(), utc_stamp(now_secs))),
+        ["storel"] | ["storel", _] => Ok(("storel".to_string(), utc_stamp(now_secs))),
         [kind @ ("replicate" | "rebasered" | "ciswitch"), repo] => {
             if !valid_repo(repo) {
                 return Err(Failure {
@@ -66,7 +68,7 @@ pub fn record(kube: &Kube, settings: &Settings, args: &[String]) -> Result<Strin
     )
     .map_err(|message| Failure { code: 1, message })?;
     Ok(match args.get(1) {
-        Some(repo) => format!("event-record: {key} ({repo})"),
-        None => format!("event-record: {key}"),
+        Some(arg) if !arg.is_empty() => format!("event-record: {key} ({arg})"),
+        _ => format!("event-record: {key}"),
     })
 }

@@ -2,7 +2,7 @@
 //! `eventjobs`). It waits for the keys of KIND in the ConfigMap named by `CIDH_EVENTS_CONFIGMAP` in
 //! `CIDH_EVENTS_NAMESPACE` (for example forge-bridge/eventjobs; written by `record`), takes them (removes exactly
 //! those keys), then starts ONE Job from the CronJob template NAMESPACE/CRONJOB and waits for its end (`run`).
-//! ENV: VALUE when given (store: STORE_PREFIXES=packages); else the repositories of the taken `KIND.*` keys,
+//! ENV: VALUE when given (store: STORE_PREFIXES=packages, storel: STORE_PREFIXES=lfs); else the repositories of the taken `KIND.*` keys,
 //! space-separated, each checked again: the Job acts ONLY on those.
 //! Coalescing: every event recorded before the keys are taken is covered by the Job started after it; an event
 //! during the run sets a key again and makes exactly one more run.
