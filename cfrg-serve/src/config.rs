@@ -178,30 +178,28 @@ impl Config {
 
 /// The credentials, by key name. One HMAC key per forge: a key that leaks from one provider signs nothing for another.
 #[derive(Debug, Clone, Default)]
-pub struct Credentials(BTreeMap<String, String>);
+pub struct Credentials(BTreeMap<String, cidk::leaf::Secret>);
 
 /// (file name, key): the HMAC keys keep their names; the provider files are the names of `docs/relay.md`.
 pub const CREDENTIAL_KEYS: [(&str, &str); 9] = [
-    ("hmac_forgejo", "hmac_forgejo"),
-    ("hmac_github", "hmac_github"),
-    ("hmac_gitlab", "hmac_gitlab"),
-    ("forgejo-token", "forge_token"),
-    ("gitlab-token", "gitlab_token"),
-    ("github-token", "github_token"),
-    ("github-app-id", "github_app_id"),
-    ("github-app-key", "github_app_key"),
-    ("wiki-forgejo-token", "wiki_forgejo_token"),
+    (cidk::leaf::names::HMAC_FORGEJO, "hmac_forgejo"),
+    (cidk::leaf::names::HMAC_GITHUB, "hmac_github"),
+    (cidk::leaf::names::HMAC_GITLAB, "hmac_gitlab"),
+    (cidk::leaf::names::FORGEJO_TOKEN, "forge_token"),
+    (cidk::leaf::names::GITLAB_TOKEN, "gitlab_token"),
+    (cidk::leaf::names::GITHUB_TOKEN, "github_token"),
+    (cidk::leaf::names::GITHUB_APP_ID, "github_app_id"),
+    (cidk::leaf::names::GITHUB_APP_KEY, "github_app_key"),
+    (cidk::leaf::names::WIKI_FORGEJO_TOKEN, "wiki_forgejo_token"),
 ];
 
 impl Credentials {
     pub fn load(directory: &Path) -> Self {
+        let dir = cidk::leaf::Directory::in_dir(directory);
         let mut map = BTreeMap::new();
         for (file, key) in CREDENTIAL_KEYS {
-            if let Ok(text) = fs::read_to_string(directory.join(file)) {
-                let value = text.trim().to_owned();
-                if !value.is_empty() {
-                    map.insert(key.to_owned(), value);
-                }
+            if let Ok(secret) = dir.read(file, cidk::leaf::Mode::Trim) {
+                map.insert(key.to_owned(), secret);
             }
         }
         Self(map)
@@ -219,16 +217,117 @@ impl Credentials {
         Self(
             pairs
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .map(|(k, v)| ((*k).to_owned(), cidk::leaf::Secret::new(*v)))
                 .collect(),
         )
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.0.get(key).map(String::as_str)
+        self.0.get(key).map(cidk::leaf::Secret::expose)
     }
 
     pub fn names(&self) -> Vec<&str> {
         self.0.keys().map(String::as_str).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &Path, name: &str, contents: &str) {
+        fs::write(dir.join(name), contents).unwrap();
+    }
+
+    #[test]
+    fn load_trims_and_maps_all_keys_skipping_empty_whitespace_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        write(d, cidk::leaf::names::HMAC_FORGEJO, "  fj-secret\n");
+        write(d, cidk::leaf::names::HMAC_GITHUB, "\tgh-secret \n\n");
+        write(d, cidk::leaf::names::HMAC_GITLAB, "gl-secret");
+        write(d, cidk::leaf::names::FORGEJO_TOKEN, " ft\n");
+        write(d, cidk::leaf::names::GITLAB_TOKEN, "gt ");
+        write(d, cidk::leaf::names::GITHUB_TOKEN, "  ghtok\n");
+        write(d, cidk::leaf::names::GITHUB_APP_ID, "");
+        write(d, cidk::leaf::names::GITHUB_APP_KEY, "   \n\t ");
+        // WIKI_FORGEJO_TOKEN intentionally missing.
+        let creds = Credentials::load(d);
+        assert_eq!(creds.get("hmac_forgejo"), Some("fj-secret"));
+        assert_eq!(creds.get("hmac_github"), Some("gh-secret"));
+        assert_eq!(creds.get("hmac_gitlab"), Some("gl-secret"));
+        assert_eq!(creds.get("forge_token"), Some("ft"));
+        assert_eq!(creds.get("gitlab_token"), Some("gt"));
+        assert_eq!(creds.get("github_token"), Some("ghtok"));
+        assert_eq!(creds.get("github_app_id"), None);
+        assert_eq!(creds.get("github_app_key"), None);
+        assert_eq!(creds.get("wiki_forgejo_token"), None);
+        assert_eq!(
+            creds.names(),
+            vec![
+                "forge_token",
+                "github_token",
+                "gitlab_token",
+                "hmac_forgejo",
+                "hmac_github",
+                "hmac_gitlab"
+            ]
+        );
+        // Verify all 9 CREDENTIAL_KEYS file names are the cidk::leaf::names values expected.
+        let files: Vec<&str> = CREDENTIAL_KEYS.iter().map(|(f, _)| *f).collect();
+        assert_eq!(
+            files,
+            vec![
+                cidk::leaf::names::HMAC_FORGEJO,
+                cidk::leaf::names::HMAC_GITHUB,
+                cidk::leaf::names::HMAC_GITLAB,
+                cidk::leaf::names::FORGEJO_TOKEN,
+                cidk::leaf::names::GITLAB_TOKEN,
+                cidk::leaf::names::GITHUB_TOKEN,
+                cidk::leaf::names::GITHUB_APP_ID,
+                cidk::leaf::names::GITHUB_APP_KEY,
+                cidk::leaf::names::WIKI_FORGEJO_TOKEN,
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_preserves_present_keys_and_adds_missing() {
+        let d1 = tempfile::tempdir().unwrap();
+        let d2 = tempfile::tempdir().unwrap();
+        write(d1.path(), cidk::leaf::names::HMAC_FORGEJO, "first-fj");
+        write(d2.path(), cidk::leaf::names::HMAC_FORGEJO, "second-fj");
+        write(d2.path(), cidk::leaf::names::HMAC_GITHUB, "second-gh");
+        let merged = Credentials::load(d1.path()).merge(d2.path());
+        assert_eq!(merged.get("hmac_forgejo"), Some("first-fj"));
+        assert_eq!(merged.get("hmac_github"), Some("second-gh"));
+    }
+
+    #[test]
+    fn debug_redacts_secret_values() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            cidk::leaf::names::HMAC_FORGEJO,
+            "fj-secret-value",
+        );
+        write(
+            dir.path(),
+            cidk::leaf::names::GITHUB_TOKEN,
+            "gh-token-value",
+        );
+        let creds = Credentials::load(dir.path());
+        let dbg = format!("{creds:?}");
+        assert!(
+            !dbg.contains("fj-secret-value"),
+            "Debug leaked secret: {dbg}"
+        );
+        assert!(
+            !dbg.contains("gh-token-value"),
+            "Debug leaked secret: {dbg}"
+        );
+        // Also from_pairs values must not leak.
+        let creds2 = Credentials::from_pairs(&[("k", "pair-secret-value")]);
+        assert!(!format!("{creds2:?}").contains("pair-secret-value"));
     }
 }
