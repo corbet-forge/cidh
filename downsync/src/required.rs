@@ -29,7 +29,7 @@ pub const DOWNSYNC_API: Required = Required {
 /// `DOWNSYNC_FORGE_HOSTS`: the primary forge's URL prefixes.
 pub const DOWNSYNC_FORGE_HOSTS: Required = Required {
     name: "DOWNSYNC_FORGE_HOSTS",
-    commands: &["dispatch", "downsync", "handoff"],
+    commands: &["dispatch", "downsync", "handoff", "enroll", "enroll hook"],
     what: "names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default",
 };
 
@@ -40,18 +40,32 @@ pub const CREDENTIALS_DIRECTORY: Required = Required {
     what: "no credentials directory",
 };
 
-/// `DOWNSYNC_FORGE_API`: the Forgejo API base of the hooks.
+/// `DOWNSYNC_FORGE_API`: the Forgejo API base of the hooks (or `FORGEJO_URL`).
 pub const DOWNSYNC_FORGE_API: Required = Required {
     name: "DOWNSYNC_FORGE_API",
-    commands: &["downsync", "handoff"],
-    what: "names the Forgejo API base, for example https://forge.example/api/v1; there is no default",
+    commands: &["downsync", "handoff", "enroll", "enroll hook"],
+    what: "names the Forgejo API base (or FORGEJO_URL), for example https://forge.example/api/v1; there is no default",
 };
 
 /// `DOWNSYNC_CATALOG_REPO`: `owner/repo` holding the live catalog.
 pub const DOWNSYNC_CATALOG_REPO: Required = Required {
     name: "DOWNSYNC_CATALOG_REPO",
-    commands: &["downsync", "handoff"],
+    commands: &["downsync", "handoff", "enroll hook"],
     what: "names the repository (owner/repo) of the live catalog; there is no default",
+};
+
+/// `DOWNSYNC_COMMIT_NAME`: the name of the catalog commit `enroll` makes on the queue ref.
+pub const DOWNSYNC_COMMIT_NAME: Required = Required {
+    name: "DOWNSYNC_COMMIT_NAME",
+    commands: &["enroll", "enroll hook"],
+    what: "names the author of the catalog commit on the queue ref; there is no default",
+};
+
+/// `DOWNSYNC_COMMIT_EMAIL`: the email of the catalog commit `enroll` makes on the queue ref.
+pub const DOWNSYNC_COMMIT_EMAIL: Required = Required {
+    name: "DOWNSYNC_COMMIT_EMAIL",
+    commands: &["enroll", "enroll hook"],
+    what: "names the email of the catalog commit on the queue ref; there is no default",
 };
 
 /// `DOWNSYNC_HANDOFF_TARGET`: the user and address of the release host.
@@ -69,6 +83,8 @@ pub const REQUIRED: &[Required] = &[
     CREDENTIALS_DIRECTORY,
     DOWNSYNC_FORGE_API,
     DOWNSYNC_CATALOG_REPO,
+    DOWNSYNC_COMMIT_NAME,
+    DOWNSYNC_COMMIT_EMAIL,
     DOWNSYNC_HANDOFF_TARGET,
 ];
 

@@ -7,6 +7,9 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `cidh-downsync enroll check|apply|prune` and `cidh-downsync enroll hook OWNER/REPO [AFTER]`: the enrollment of the one
+  dispatch token (a port of the old Python `downsync-enroll` and its `/hooks/enroll` wrapper) over cidf's `http::Http`, with no
+  compiled-in forge address, host list or commit identity; the manual secret file still goes through the `sops` binary.
 - `cidh-events`: support the `storel` kind in `record` (`storel` or `storel <arg>`, writing key `storel`) and `follow`
   (`STORE_PREFIXES=lfs`), coalescing independently from `store`.
 - `cfrg-serve` `/hooks/store`: a `push` of a tag (`refs/tags/*`) plans the `storel` job (key and argument `lfs`), so the

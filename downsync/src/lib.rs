@@ -7,6 +7,7 @@
 //! proof can put a fake forge behind it.
 
 pub mod dispatch;
+pub mod enroll;
 pub mod hook;
 pub mod names;
 pub mod required;

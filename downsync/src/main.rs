@@ -3,15 +3,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cidf::http::{Client, Redirects, Settings};
-use downsync::dispatch::{self, Config, Out, USER_AGENT};
+use downsync::dispatch::{self, Config, Out, USER_AGENT as DISPATCH_AGENT};
+use downsync::enroll;
 use downsync::hook::{self, Paths, Transports};
 
-const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | settings --required [--json]";
+const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | settings --required [--json]";
 
 fn client(secs: u64) -> Arc<Client> {
     Arc::new(Client::with(Settings {
-        user_agent: USER_AGENT.into(),
+        user_agent: DISPATCH_AGENT.into(),
         timeout: Duration::from_secs(secs),
+        redirects: Redirects::None,
+        ..Settings::default()
+    }))
+}
+
+fn enroll_client() -> Arc<Client> {
+    Arc::new(Client::with(Settings {
+        user_agent: enroll::USER_AGENT.into(),
+        timeout: Duration::from_secs(60),
         redirects: Redirects::None,
         ..Settings::default()
     }))
@@ -55,6 +65,15 @@ fn main() -> ExitCode {
             rest,
             &mut o,
         ),
+        "enroll" => match rest.first().map(String::as_str) {
+            Some("hook") => {
+                hook::enroll_hook(enroll_client(), &Paths::from_env(), &rest[1..], &mut o)
+            }
+            _ => {
+                let get = |name: &str| std::env::var(name).ok();
+                enroll::run(rest, enroll_client(), &get, None, &mut out, &mut err)
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             2

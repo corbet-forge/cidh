@@ -500,6 +500,7 @@ name = "cidh-downsync"
 version = "0.5.6"
 dependencies = [
  "cidf",
+ "getrandom 0.4.4",
  "rcgen",
  "rustls",
  "serde_json",

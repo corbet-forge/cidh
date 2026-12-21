@@ -42,6 +42,8 @@ fn paths(catalog_repo: &str, target: &str) -> Paths {
         ],
         catalog_repo: catalog_repo.into(),
         target: target.into(),
+        commit_name: "Example Maintainer".into(),
+        commit_email: "maint@example.invalid".into(),
     }
 }
 
@@ -141,7 +143,7 @@ fn downsync_without_a_forge_api_refuses_before_any_request() {
     let err = String::from_utf8(err).unwrap();
     assert_eq!(
         err,
-        "DOWNSYNC_FORGE_API: names the Forgejo API base, for example https://forge.example/api/v1; there is no default\n"
+        "DOWNSYNC_FORGE_API: names the Forgejo API base (or FORGEJO_URL), for example https://forge.example/api/v1; there is no default\n"
     );
     assert!(fake.calls.lock().unwrap().is_empty());
 }

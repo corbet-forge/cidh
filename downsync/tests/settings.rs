@@ -17,6 +17,8 @@ fn dummy(name: &str) -> String {
         "DOWNSYNC_FORGE_HOSTS" => "https://git.example/,https://forge.example/".into(),
         "CREDENTIALS_DIRECTORY" => "/nonexistent/credentials".into(),
         "DOWNSYNC_CATALOG_REPO" => "example-org/example-config".into(),
+        "DOWNSYNC_COMMIT_NAME" => "Example Maintainer".into(),
+        "DOWNSYNC_COMMIT_EMAIL" => "maint@example.invalid".into(),
         "DOWNSYNC_HANDOFF_TARGET" => "user@release.example".into(),
         other => panic!("no dummy value for {other}"),
     }
@@ -134,6 +136,38 @@ fn the_hooks_build_with_all_their_settings_and_refuse_without_each() {
             .require(true)
             .unwrap_err()
             .contains("DOWNSYNC_HANDOFF_TARGET")
+    );
+}
+
+#[test]
+fn enroll_hook_builds_with_all_its_settings_and_refuses_without_each() {
+    let names = for_command("enroll hook");
+    let paths = Paths::from_lookup(&lookup(&names));
+    assert_eq!(paths.require_enroll(), Ok(()), "enroll hook");
+    for missing in &names {
+        let some: Vec<&str> = names.iter().filter(|n| *n != missing).copied().collect();
+        let paths = Paths::from_lookup(&lookup(&some));
+        let err = paths.require_enroll().unwrap_err();
+        assert!(
+            err.contains(missing),
+            "enroll hook without {missing}: {err}"
+        );
+    }
+    // The enroll command needs the forge hosts and the commit identity, but not the catalog repository
+    // (it arrives as --infra-repo); the hook needs all of them.
+    let enroll_names = for_command("enroll");
+    for want in [
+        "DOWNSYNC_FORGE_HOSTS",
+        "DOWNSYNC_FORGE_API",
+        "DOWNSYNC_COMMIT_NAME",
+        "DOWNSYNC_COMMIT_EMAIL",
+    ] {
+        assert!(enroll_names.contains(&want), "enroll needs {want}");
+    }
+    assert!(!enroll_names.contains(&"DOWNSYNC_CATALOG_REPO"));
+    assert!(
+        for_command("enroll hook").contains(&"DOWNSYNC_CATALOG_REPO"),
+        "enroll hook needs the catalog repo"
     );
 }
 

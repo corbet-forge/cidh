@@ -12,6 +12,7 @@ use std::sync::Arc;
 use cidf::http::{Http, Method, Request};
 
 use crate::dispatch::{self, Config, Out};
+use crate::enroll;
 use crate::required;
 
 #[derive(Clone, Debug)]
@@ -34,6 +35,10 @@ pub struct Paths {
     pub catalog_repo: String,
     /// The user and address of the release host.
     pub target: String,
+    /// `DOWNSYNC_COMMIT_NAME`: the author of the enrollment's catalog commit.
+    pub commit_name: String,
+    /// `DOWNSYNC_COMMIT_EMAIL`: the email of the enrollment's catalog commit.
+    pub commit_email: String,
 }
 
 impl Paths {
@@ -60,6 +65,8 @@ impl Paths {
             ),
             catalog_repo: var(required::DOWNSYNC_CATALOG_REPO.name, ""),
             target: var(required::DOWNSYNC_HANDOFF_TARGET.name, ""),
+            commit_name: var(required::DOWNSYNC_COMMIT_NAME.name, ""),
+            commit_email: var(required::DOWNSYNC_COMMIT_EMAIL.name, ""),
         }
     }
 
@@ -78,6 +85,20 @@ impl Paths {
         }
         if handoff && self.target.is_empty() {
             let r = &required::DOWNSYNC_HANDOFF_TARGET;
+            return Err(format!("{}: {}", r.name, r.what));
+        }
+        Ok(())
+    }
+
+    /// The enrollment hook refuses to start without its commit identity as well (it lands the catalog).
+    pub fn require_enroll(&self) -> Result<(), String> {
+        self.require(false)?;
+        if self.commit_name.is_empty() {
+            let r = &required::DOWNSYNC_COMMIT_NAME;
+            return Err(format!("{}: {}", r.name, r.what));
+        }
+        if self.commit_email.is_empty() {
+            let r = &required::DOWNSYNC_COMMIT_EMAIL;
             return Err(format!("{}: {}", r.name, r.what));
         }
         Ok(())
@@ -291,4 +312,100 @@ pub fn ssh_args(paths: &Paths, key: &Path) -> Vec<String> {
         "ConnectTimeout=20".into(),
         paths.target.clone(),
     ]
+}
+
+/// `/hooks/enroll`: `OWNER/REPO [AFTER]`. One push event: enroll (or drop) that one repository against the
+/// catalog repository, record which token the receiver was last given (`installed`), then prune the tokens
+/// the receiver no longer holds. Each leg is independent: an `apply` failure never skips the `installed`
+/// write or the `prune`, and a `prune` failure never hides that the `apply` was attempted; exit 1 if either
+/// failed. The credentials are read from the hooks credentials directory.
+pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
+    if let Err(e) = paths.require_enroll() {
+        o.log_err_raw(&e);
+        return 1;
+    }
+    let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
+        o.log_err_raw(&format!("enroll: ${}: unbound variable", args.len() + 1));
+        return 1;
+    };
+    let repo = repo.clone();
+    let get = |name: &str| -> Option<String> {
+        // The hook's own environment (`FORGEJO_URL` and friends) wins; nothing is compiled in.
+        std::env::var(name).ok().filter(|v| !v.is_empty())
+    };
+    let state = paths.state.clone();
+    let hosts = paths.forge_hosts.join(",");
+    let apply_args: Vec<String> = vec![
+        "apply".into(),
+        "--only".into(),
+        repo,
+        "--infra-repo".into(),
+        paths.catalog_repo.clone(),
+        "--state-dir".into(),
+        state.display().to_string(),
+        "--forge-url".into(),
+        paths.api.clone(),
+        "--forge-hosts".into(),
+        hosts.clone(),
+        "--commit-name".into(),
+        paths.commit_name.clone(),
+        "--commit-email".into(),
+        paths.commit_email.clone(),
+    ];
+    let mut rc = 0;
+    if let Err(e) = fs::create_dir_all(&state) {
+        o.log_err_raw(&format!("enroll: cannot create {}: {e}", state.display()));
+        return 1;
+    }
+    if enroll::run(
+        &apply_args,
+        http.clone(),
+        &get,
+        Some(paths.credentials.clone()),
+        o.out,
+        o.err,
+    ) != 0
+    {
+        rc = 1;
+    }
+    let token_name = {
+        let text = fs::read_to_string(state.join("state.json")).unwrap_or_default();
+        serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("token_name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default()
+    };
+    if let Err(e) = enroll::atomic_write(&state, "installed", &format!("{token_name}\n")) {
+        o.log_err_raw(&format!("enroll: {e}"));
+        rc = 1;
+    }
+    let prune_args: Vec<String> = vec![
+        "prune".into(),
+        "--state-dir".into(),
+        state.display().to_string(),
+        "--forge-url".into(),
+        paths.api.clone(),
+        "--forge-hosts".into(),
+        hosts,
+        "--commit-name".into(),
+        paths.commit_name.clone(),
+        "--commit-email".into(),
+        paths.commit_email.clone(),
+    ];
+    if enroll::run(
+        &prune_args,
+        http,
+        &get,
+        Some(paths.credentials.clone()),
+        o.out,
+        o.err,
+    ) != 0
+    {
+        rc = 1;
+    }
+    rc
 }
