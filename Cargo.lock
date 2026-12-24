@@ -523,7 +523,6 @@ dependencies = [
 name = "cidh-events"
 version = "0.5.7"
 dependencies = [
- "hex",
  "rcgen",
  "rustls",
  "serde_json",
@@ -536,7 +535,6 @@ name = "cidh-relay"
 version = "0.5.7"
 dependencies = [
  "cevt 0.1.0 (git+https://git.corbet.ch/corbet-infra/chqe.git?branch=main)",
- "hex",
  "hmac 0.13.0",
  "rcgen",
  "rustls",
