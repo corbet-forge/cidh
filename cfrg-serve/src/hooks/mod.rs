@@ -3,7 +3,8 @@
 //! Each hook is its own module: it knows its path and turns a verified Forgejo payload into a [`Job`] (a command key and
 //! the arguments to append). The command itself is configuration (`hook_commands`, argv by key), so the service stays
 //! free of provider code. Jobs run one at a time in a worker; the release hand-off has a worker of its own, so a minutes-long
-//! copy or gate backlog never holds a published release back (or loses it with the pod). A job already queued for the same
+//! copy or gate backlog never holds a published release back (or loses it with the pod), and so has `place`, which talks to
+//! every copy service and must not hold the git copy of the next push back. A job already queued for the same
 //! key is dropped as a duplicate. One attempt per event (R30): nothing is retried; the next event, or the daily drift run, repairs a failure.
 use crate::server::{log, Bridge};
 use http::HeaderMap;
@@ -97,19 +98,23 @@ const FAST: &[&str] = &["handoff"];
 /// internet-facing service never holds the right to start a Job): their own worker, so a slow or unreachable cluster API
 /// never delays a copy or a handoff.
 const JOBS: &[&str] = &["ciswitch", "rebasered", "replicate", "store", "storel"];
+/// The placement of a new repository, a worker of its own: it takes minutes (other services' pace), a copy takes seconds.
+const PLACE: &[&str] = &["place"];
 
 /// The queue: a bounded channel per worker plus the set of keys waiting in them.
 pub struct Queue {
     tx: mpsc::Sender<Job>,
     fast_tx: mpsc::Sender<Job>,
     jobs_tx: mpsc::Sender<Job>,
+    place_tx: mpsc::Sender<Job>,
     pending: Mutex<HashSet<String>>,
 }
 
 impl Queue {
-    /// The queue and its three receivers: the slow worker's, the fast worker's, the jobs worker's.
+    /// The queue and its four receivers: the slow worker's, the fast worker's, the jobs worker's, the placement worker's.
     pub fn new() -> (
         Self,
+        mpsc::Receiver<Job>,
         mpsc::Receiver<Job>,
         mpsc::Receiver<Job>,
         mpsc::Receiver<Job>,
@@ -117,16 +122,19 @@ impl Queue {
         let (tx, rx) = mpsc::channel(256);
         let (fast_tx, fast_rx) = mpsc::channel(256);
         let (jobs_tx, jobs_rx) = mpsc::channel(256);
+        let (place_tx, place_rx) = mpsc::channel(256);
         (
             Self {
                 tx,
                 fast_tx,
                 jobs_tx,
+                place_tx,
                 pending: Mutex::new(HashSet::new()),
             },
             rx,
             fast_rx,
             jobs_rx,
+            place_rx,
         )
     }
 
@@ -145,6 +153,8 @@ impl Queue {
             &self.fast_tx
         } else if JOBS.contains(&job.command) {
             &self.jobs_tx
+        } else if PLACE.contains(&job.command) {
+            &self.place_tx
         } else {
             &self.tx
         };
@@ -302,14 +312,14 @@ mod tests {
                 args: vec![],
             }]
         );
-        let (q, mut rx, _fast, _jobs) = Queue::new();
+        let (q, mut rx, _fast, _jobs, _place) = Queue::new();
         assert_eq!(q.enqueue(jobs[0].clone()), "queued");
         assert_eq!(rx.try_recv().unwrap().command, "copy");
     }
 
     #[test]
     fn cluster_job_commands_have_their_own_lane() {
-        let (q, mut rx, mut fast, mut jobs) = Queue::new();
+        let (q, mut rx, mut fast, mut jobs, _place) = Queue::new();
         let job = |command| Job {
             command,
             key: "all".into(),
@@ -323,6 +333,22 @@ mod tests {
         assert_eq!(jobs.try_recv().unwrap().command, "rebasered");
         assert_eq!(rx.try_recv().unwrap().command, "copy");
         assert!(fast.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_placement_never_holds_a_copy_back() {
+        let (q, mut rx, _fast, _jobs, mut place) = Queue::new();
+        for command in ["place", "copy"] {
+            let job = Job {
+                command,
+                key: "o/r".into(),
+                args: vec![],
+            };
+            assert_eq!(q.enqueue(job), "queued");
+        }
+        assert_eq!(place.try_recv().unwrap().command, "place");
+        assert_eq!(rx.try_recv().unwrap().command, "copy");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -340,7 +366,7 @@ mod tests {
 
     #[test]
     fn queue_drops_a_duplicate_until_taken() {
-        let (q, mut rx, _fast, _jobs) = Queue::new();
+        let (q, mut rx, _fast, _jobs, _place) = Queue::new();
         let job = || Job {
             command: "copy",
             key: "a/b".into(),
@@ -355,7 +381,7 @@ mod tests {
 
     #[test]
     fn handoff_has_its_own_lane() {
-        let (q, mut rx, mut fast, _jobs) = Queue::new();
+        let (q, mut rx, mut fast, _jobs, _place) = Queue::new();
         let job = |command| Job {
             command,
             key: "a/b".into(),

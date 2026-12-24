@@ -192,7 +192,7 @@ mod tests {
             p["run"]["repository"]["full_name"] = json!(repo);
             plan(&h("action_run_success"), &p).unwrap()
         };
-        let (queue, _slow, _fast, mut jobs) = super::super::Queue::new();
+        let (queue, _slow, _fast, mut jobs, _place) = super::super::Queue::new();
         let states: Vec<_> = ["o/a", "o/b", "o/a"]
             .iter()
             .map(|r| queue.enqueue(run_of(r)))
