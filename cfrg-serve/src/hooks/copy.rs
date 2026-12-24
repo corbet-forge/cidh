@@ -1,8 +1,9 @@
 //! `/hooks/copy`: the git copy of a repository, on the forge's own event instead of an hourly timer.
 //!
-//! Forgejo system webhook events `repository` (action `created`) and `push`. The job is `cfrg native --provider copy
-//! --repository OWNER/REPO --apply`: idempotent, a repository already covered is only read. A repository deleted or
-//! renamed is the daily drift run's business.
+//! Forgejo system webhook events `repository` (actions `created`, `renamed`, `transferred`) and `push`. The job is `cfrg native
+//! --provider copy --repository OWNER/REPO --apply`: idempotent, a repository already covered is only read. A deleted repository is the
+//! daily drift run's business. Forgejo v15 sends no webhook for a rename or a transfer: `renamed` and `transferred` queue a copy
+//! only once the forge sends such an event; until then a run by hand for that repository, or the daily run, makes its copy. This hook is the only one that writes the copy mirrors: a placement, which runs beside it, leaves them alone.
 use super::{event, valid_repo, Job};
 use http::HeaderMap;
 use serde_json::Value;
@@ -11,7 +12,14 @@ pub const PATH: &str = "/hooks/copy";
 
 pub fn plan(headers: &HeaderMap, payload: &Value) -> Option<Job> {
     match event(headers) {
-        "repository" if payload["action"].as_str() != Some("created") => return None,
+        "repository"
+            if !matches!(
+                payload["action"].as_str(),
+                Some("created" | "renamed" | "transferred")
+            ) =>
+        {
+            return None
+        }
         "repository" | "push" => {}
         _ => return None,
     }
@@ -42,6 +50,10 @@ mod tests {
             ["--repository", "o/r"]
         );
         assert!(plan(&h("push"), &json!({"repository": {"full_name": "o/r"}})).is_some());
+        for action in ["renamed", "transferred"] {
+            let moved = json!({"action": action, "repository": {"full_name": "o/r"}});
+            assert!(plan(&h("repository"), &moved).is_some());
+        }
     }
 
     #[test]

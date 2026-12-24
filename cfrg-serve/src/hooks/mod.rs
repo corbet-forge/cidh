@@ -335,6 +335,61 @@ mod tests {
         assert!(fast.try_recv().is_err());
     }
 
+    /// One delivery of each event to the copy and the place hook, as the forge's system webhooks send them: what each worker gets.
+    fn delivered(events: &[(&str, Value)]) -> (Vec<Job>, Vec<Job>) {
+        let (q, mut rx, _fast, _jobs, mut place) = Queue::new();
+        for (name, payload) in events {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forgejo-event", name.parse().unwrap());
+            for path in [copy::PATH, place::PATH] {
+                if let Some(job) = plan(path, &headers, payload) {
+                    q.enqueue(job);
+                }
+            }
+        }
+        let copies = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let places = std::iter::from_fn(|| place.try_recv().ok()).collect();
+        (copies, places)
+    }
+
+    #[test]
+    fn a_renamed_and_a_transferred_repository_queue_exactly_one_copy() {
+        for action in ["renamed", "transferred"] {
+            let event = json!({"action": action, "repository": {"full_name": "o/new"}});
+            // delivered twice: a repeat of a queued job is dropped
+            let (copies, places) =
+                delivered(&[("repository", event.clone()), ("repository", event)]);
+            let keys = |jobs: &[Job]| {
+                jobs.iter()
+                    .map(|j| (j.command, j.key.clone()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(&copies), [("copy", "o/new".to_string())], "{action}");
+            assert_eq!(keys(&places), [("place", "o/new".to_string())], "{action}");
+        }
+    }
+
+    /// The forge's copy of a new repository is written by the copy job alone: its creation and first push queue one of it, and the
+    /// placement beside it is a run of one repository, which cfrg keeps off the copy (`daily --repository` skips it).
+    #[test]
+    fn a_first_push_to_a_new_repository_queues_one_copy_and_one_placement() {
+        let repository = json!({"full_name": "o/r", "default_branch": "main"});
+        let (copies, places) = delivered(&[
+            (
+                "repository",
+                json!({"action": "created", "repository": repository}),
+            ),
+            (
+                "push",
+                json!({"ref": "refs/heads/main", "before": "0".repeat(40), "after": "1".repeat(40), "repository": repository}),
+            ),
+        ]);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(places.len(), 1);
+        assert_eq!(copies[0].args, ["--repository", "o/r"]);
+        assert_eq!(places[0].command, "place");
+    }
+
     #[test]
     fn a_placement_never_holds_a_copy_back() {
         let (q, mut rx, _fast, _jobs, mut place) = Queue::new();
