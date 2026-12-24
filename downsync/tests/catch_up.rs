@@ -183,11 +183,35 @@ fn a_downstream_that_is_behind_is_dispatched_the_newest_green_commit() {
 #[test]
 fn a_dry_run_names_the_dispatch_and_sends_nothing() {
     let (code, out, err, posts) = run_as("dry", forge(&[HANDED]), true);
-    assert_eq!((code, posts.len()), (0, 0), "{out}{err}");
+    assert_eq!((code, posts.len()), (catch_up::BEHIND, 0), "{out}{err}");
     assert!(
-        out.contains(&format!("{DOWN}: would dispatch 0123456789ab")),
+        out.contains(&format!(
+            "{DOWN}: would dispatch 0123456789ab of {UP}, behind since"
+        )),
         "{out}"
     );
+    assert!(out.contains("1 behind, 0 could not be asked"), "{out}");
+}
+
+#[test]
+fn a_dry_run_tells_nothing_behind_from_behind_and_from_not_asked() {
+    let taken = ("/compare/main...", 200, r#"{"total_commits":0}"#);
+    let (code, out, err, _) = run_as("dry-none", forge(&[taken, HANDED]), true);
+    assert_eq!(code, 0, "{out}{err}");
+    let since = r#"{"total_commits":2,"commits":[{"commit":{"committer":{"date":"2026-12-02T00:00:00Z"}}},{"commit":{"committer":{"date":"2026-12-01T00:00:00Z"}}}]}"#;
+    let (code, out, _, _) = run_as(
+        "dry-since",
+        forge(&[("/compare/main...", 200, since), HANDED]),
+        true,
+    );
+    assert_eq!(code, catch_up::BEHIND, "{out}");
+    assert!(out.contains("behind since 2026-12-01T00:00:00Z"), "{out}");
+    let (code, _, err, _) = run_as(
+        "dry-refused",
+        forge(&[("/commits?sha=main", 403, "")]),
+        true,
+    );
+    assert_eq!(code, 1, "{err}");
 }
 
 #[test]
@@ -201,12 +225,15 @@ fn a_downstream_that_took_the_commit_is_not_dispatched_again() {
 #[test]
 fn nothing_is_dispatched_while_a_release_of_either_repository_runs() {
     for (name, repo) in [("run-up", UP), ("run-down", DOWN)] {
-        for status in ["running", "waiting"] {
+        for status in ["running", "waiting", "blocked"] {
             let at = format!("/repos/{repo}/actions/runs?workflow_id=release.yml&status={status}");
             let (code, out, err, posts) =
                 run(name, forge(&[(&at, 200, r#"{"total_count":1}"#), HANDED]));
-            assert_eq!((code, posts.len()), (0, 0), "{repo} {status}: {out}{err}");
-            assert!(out.contains("held back"), "{out}");
+            assert_eq!((code, posts.len()), (1, 0), "{repo} {status}: {out}{err}");
+            assert!(
+                err.contains(DOWN) && err.contains("held back"),
+                "{out}{err}"
+            );
         }
     }
 }
@@ -232,9 +259,7 @@ fn a_release_that_was_not_handed_over_is_reported_and_nothing_is_sent_for_it() {
     let (code, _, err, posts) = run("missed", forge(&[taken]));
     assert_eq!((code, posts.len()), (1, 0), "{err}");
     assert!(
-        err.contains(&format!(
-            "{UP}: release v1.0.0 has no release-publish status"
-        )),
+        err.contains(&format!("{UP}: release v1.0.0, published ")),
         "{err}"
     );
 }

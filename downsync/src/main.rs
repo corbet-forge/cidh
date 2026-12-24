@@ -9,7 +9,7 @@ use downsync::enroll;
 use downsync::hook::{self, Paths, Transports};
 use downsync::lock_refresh;
 
-const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | lock-refresh | lockrefresh OWNER/REPO TAG | catch-up [--dry-run] | settings --required [--json]";
+const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | lock-refresh | lockrefresh OWNER/REPO TAG | catch-up [--dry] | settings --required [--json]";
 
 fn client(secs: u64) -> Arc<Client> {
     Arc::new(Client::with(Settings {
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
             rest,
             &mut o,
         ),
-        "catch-up" if rest.is_empty() || rest == ["--dry-run"] => catch_up::run(
+        "catch-up" if rest.is_empty() || rest == ["--dry"] => catch_up::run(
             &Transports {
                 catalog: client(30),
                 dispatch: client(20),

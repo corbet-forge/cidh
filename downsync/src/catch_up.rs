@@ -3,16 +3,20 @@
 //!
 //! * downsync: for each downstream of the catalog, the newest commit of the upstream's branch with a successful `ci.yml`
 //!   run. A downstream whose `main` already holds it is left alone; otherwise its `upstream-sync.yml` is dispatched.
-//!   Nothing is dispatched while a `release.yml` run of the upstream or the downstream runs or waits.
+//!   Nothing is dispatched while a `release.yml` run of the upstream or the downstream runs, waits or is blocked;
+//!   the dispatch stays owed.
 //! * handoff: nothing is sent. A release of a repository of the release catalog that was published in the last
 //!   `DOWNSYNC_CATCH_UP_HOURS` and carries no `release-publish` status is reported (packaging tags `aur/...` have no
 //!   release and are not seen). A release that left the look-back within the last day, so since the daily run before,
 //!   and still has no status is named one last time in the output; it no longer fails the run. The release host sets
 //!   that status on every release it took, whoever sent it, so releases from before a switch do not ring.
 //!
-//! With `dry` nothing is dispatched: what would be is named, and everything is read as in a real run.
+//! A run sends at most one dispatch per downstream of the catalog, one after the other without a pause.
 //!
 //! Exit 1 when something is owed and was not made, or could not be told: the last line names every such repository.
+//! With `dry` everything is read the same way and nothing is dispatched: each repository that is behind is named with
+//! the time it is behind since, a count closes the output, and the exit is 0 (nothing behind), 3 (something behind)
+//! or 1 (something could not be asked).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -84,7 +88,7 @@ impl Forge<'_> {
     }
 
     fn release_running(&self, repo: &str) -> Result<bool, String> {
-        for status in ["running", "waiting"] {
+        for status in ["running", "waiting", "blocked"] {
             if self.runs(repo, &format!("workflow_id=release.yml&status={status}"))? > 0 {
                 return Ok(true);
             }
@@ -93,10 +97,36 @@ impl Forge<'_> {
     }
 }
 
+/// The exit of a dry run that found something behind.
+pub const BEHIND: i32 = 3;
+
+/// A commit the downstream lacks.
+struct Lag {
+    sha: String,
+    upstream: String,
+    /// the oldest time among the commits it lacks, as the forge writes it
+    since: String,
+}
+
+impl Lag {
+    fn short(&self) -> &str {
+        self.sha.get(..12).unwrap_or(&self.sha)
+    }
+}
+
 /// What one downstream is owed.
 enum Owed {
     Nothing(String),
-    Dispatch(String),
+    Dispatch(Lag),
+    /// behind, and not to be dispatched now: the release of this repository that runs
+    Held(Lag, String),
+}
+
+/// The time of a commit as the forge's commit and comparison answers write it.
+fn commit_time(commit: &Value) -> Option<&str> {
+    commit["commit"]["committer"]["date"]
+        .as_str()
+        .or_else(|| commit["created"].as_str())
 }
 
 fn owed(forge: &Forge, paths: &Paths, downstream: &str) -> Result<Owed, String> {
@@ -138,11 +168,12 @@ fn owed(forge: &Forge, paths: &Paths, downstream: &str) -> Result<Owed, String> 
             &format!("head_sha={sha}&workflow_id=ci.yml&status=success"),
         )? > 0
         {
-            green = Some(sha.to_string());
+            let time = commit_time(commit).unwrap_or("unknown").to_string();
+            green = Some((sha.to_string(), time));
             break;
         }
     }
-    let Some(sha) = green else {
+    let Some((sha, mut since)) = green else {
         return Ok(Owed::Nothing(format!(
             "no green commit among the newest of {upstream}"
         )));
@@ -152,20 +183,34 @@ fn owed(forge: &Forge, paths: &Paths, downstream: &str) -> Result<Owed, String> 
     match forge.get(&format!("/repos/{downstream}/compare/main...{sha}")) {
         Ok(v) => match v["total_commits"].as_u64() {
             Some(0) => return Ok(Owed::Nothing(format!("already holds {upstream} {short}"))),
-            Some(_) => {}
+            Some(_) => {
+                let lacked = v["commits"].as_array().map(Vec::as_slice);
+                let oldest = lacked
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(commit_time)
+                    .filter_map(|t| Some((epoch(t)?, t)))
+                    .min();
+                if let Some((_, t)) = oldest {
+                    since = t.to_string();
+                }
+            }
             None => return Err("the comparison names no count".into()),
         },
         Err(404) => {}
         Err(s) => return Err(format!("cannot compare with {short} (HTTP {s})")),
     }
-    for repo in [upstream.as_str(), downstream] {
-        if forge.release_running(repo)? {
-            return Ok(Owed::Nothing(format!(
-                "held back: a release of {repo} runs"
-            )));
+    let lag = Lag {
+        sha,
+        upstream,
+        since,
+    };
+    for repo in [lag.upstream.clone(), downstream.to_string()] {
+        if forge.release_running(&repo)? {
+            return Ok(Owed::Held(lag, repo));
         }
     }
-    Ok(Owed::Dispatch(sha))
+    Ok(Owed::Dispatch(lag))
 }
 
 /// Seconds since 1970 of `YYYY-MM-DDTHH:MM:SS` followed by `Z` or `+hh:mm`, as the forge writes times.
@@ -210,7 +255,7 @@ fn code_release_tag(tag: &str) -> bool {
 #[derive(Default)]
 struct Missed {
     /// published within the look-back: owed
-    owed: Vec<String>,
+    owed: Vec<(String, String)>,
     /// left the look-back within the last day: named, no longer owed
     last: Vec<String>,
 }
@@ -252,14 +297,15 @@ fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Missed, Stri
             if published < since {
                 missed.last.push(tag.to_string());
             } else {
-                missed.owed.push(tag.to_string());
+                let at = release["published_at"].as_str().unwrap_or_default();
+                missed.owed.push((tag.to_string(), at.to_string()));
             }
         }
     }
     Ok(missed)
 }
 
-/// Run the command; 1 when something owed was not made or could not be told.
+/// Run the command; the exit is described at the head of this file.
 pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &mut Out) -> i32 {
     if let Err(e) = paths.require(false) {
         o.log_err_raw(&e);
@@ -294,36 +340,53 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &
         o.log_err_raw("catch-up: no dispatch token: nothing can be made up");
         return 1;
     }
-    let mut failed: Vec<String> = Vec::new();
+    // behind: owed and not made; unknown: the forge could not be asked
+    let mut behind: Vec<String> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
 
     let followers = downstreams(&catalog).unwrap_or_else(|| {
-        failed.push(format!("{}: the catalog is unreadable", paths.catalog_repo));
+        unknown.push(format!("{}: the catalog is unreadable", paths.catalog_repo));
         Vec::new()
     });
     for downstream in followers.iter().filter(|d| names::owner_repo(d)) {
         match owed(&forge, paths, downstream) {
             Ok(Owed::Nothing(why)) => o.log_raw(&format!("catch-up: {downstream}: {why}")),
-            Ok(Owed::Dispatch(sha)) if dry => {
-                let short = sha.get(..12).unwrap_or(&sha);
-                o.log_raw(&format!(
-                    "catch-up: {downstream}: would dispatch {short} (dry run)"
-                ));
+            Ok(Owed::Held(lag, repo)) => behind.push(format!(
+                "{downstream}: lacks {} of {} since {}, held back while a release of {repo} runs",
+                lag.short(),
+                lag.upstream,
+                lag.since
+            )),
+            Ok(Owed::Dispatch(lag)) if dry => {
+                let line = format!(
+                    "{downstream}: would dispatch {} of {}, behind since {}",
+                    lag.short(),
+                    lag.upstream,
+                    lag.since
+                );
+                o.log_raw(&format!("catch-up: {line}"));
+                behind.push(line);
             }
-            Ok(Owed::Dispatch(sha)) => {
+            Ok(Owed::Dispatch(lag)) => {
                 let (status, _) = forge.send(
                     Method::Post,
                     &format!("/repos/{downstream}/actions/workflows/upstream-sync.yml/dispatches"),
                     &forge.tokens[0],
-                    Some(&json!({"ref": "main", "inputs": {"upstream_commit": sha}})),
+                    Some(&json!({"ref": "main", "inputs": {"upstream_commit": lag.sha}})),
                 );
-                let short = sha.get(..12).unwrap_or(&sha);
                 if matches!(status, 200 | 201 | 204) {
-                    o.log_raw(&format!("catch-up: {downstream}: dispatched {short}"));
+                    o.log_raw(&format!(
+                        "catch-up: {downstream}: dispatched {}",
+                        lag.short()
+                    ));
                 } else {
-                    failed.push(format!("{downstream}: dispatch of {short} HTTP {status}"));
+                    behind.push(format!(
+                        "{downstream}: dispatch of {} HTTP {status}",
+                        lag.short()
+                    ));
                 }
             }
-            Err(why) => failed.push(format!("{downstream}: {why}")),
+            Err(why) => unknown.push(format!("{downstream}: {why}")),
         }
     }
 
@@ -337,7 +400,7 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &
         .unwrap_or_default();
     let since = now - i64::from(hours) * 3600;
     let published = published.unwrap_or_else(|| {
-        failed.push("release catalog: unreadable".into());
+        unknown.push("release catalog: unreadable".into());
         Vec::new()
     });
     for repo in published.iter().filter(|r| names::owner_repo(r)) {
@@ -348,29 +411,40 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &
                         "catch-up: {repo}: release {tag} has no release-publish status and left the look-back: named for the last time"
                     ));
                 }
-                for tag in missed.owed {
-                    failed.push(format!(
-                        "{repo}: release {tag} has no release-publish status (hand it to the release host by hand)"
-                    ));
+                for (tag, at) in missed.owed {
+                    let line = format!(
+                        "{repo}: release {tag}, published {at}, has no release-publish status (hand it to the release host by hand)"
+                    );
+                    if dry {
+                        o.log_raw(&format!("catch-up: {line}"));
+                    }
+                    behind.push(line);
                 }
             }
-            Err(why) => failed.push(format!("{repo}: {why}")),
+            Err(why) => unknown.push(format!("{repo}: {why}")),
         }
     }
     o.log_raw(&format!(
-        "catch-up: {} downstream(s), {} release repositories, {} owed",
+        "catch-up: {} downstream(s), {} release repositories: {} behind, {} could not be asked{}",
         followers.len(),
         published.len(),
-        failed.len()
+        behind.len(),
+        unknown.len(),
+        if dry {
+            " (dry run, nothing dispatched)"
+        } else {
+            ""
+        }
     ));
-    if failed.is_empty() {
-        return 0;
-    }
-    o.log_err_raw(&format!(
-        "catch-up: owed and not made: {}",
-        failed.join("; ")
-    ));
-    1
+    let code = match (unknown.is_empty(), behind.is_empty()) {
+        (true, true) => return 0,
+        (true, false) if dry => BEHIND,
+        _ => 1,
+    };
+    let what = if dry { "behind" } else { "owed and not made" };
+    unknown.extend(behind);
+    o.log_err_raw(&format!("catch-up: {what}: {}", unknown.join("; ")));
+    code
 }
 
 #[cfg(test)]
