@@ -136,7 +136,7 @@ fn aws_lc_rs_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::aws_lc_rs::default_provider()
 }
 
-fn tls_for(ca: &Path) -> Result<ureq::tls::TlsConfig, String> {
+pub(crate) fn tls_for(ca: &Path) -> Result<ureq::tls::TlsConfig, String> {
     use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
     let pem = std::fs::read(ca).map_err(|e| format!("{}: {e}", ca.display()))?;
     let mut certs = Vec::new();

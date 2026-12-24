@@ -6,6 +6,11 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `cidh-events record rebasered` records nothing for a repository that has no open `renovate/*` pull request, when
+  `EVENT_FORGE_API`, `EVENT_FORGE_TOKEN` (a file) and, for `https`, `EVENT_FORGE_CA` are set and the forge gives a
+  complete answer. Otherwise it records as before.
+
 ## [0.5.7]
 
 ### Added

@@ -783,3 +783,78 @@ fn follow_store_and_storel_are_independent() {
     wanted(&r, "forgejo cfrg-store STORE_PREFIXES packages");
     assert_eq!(keys(&data), vec!["storel"], "store touched storel");
 }
+
+/// The cases of `event-record.sh`'s own test: no record only on a complete answer without a `renovate/` head.
+#[test]
+fn rebasered_is_skipped_only_on_a_complete_answer_without_a_proposal() {
+    let sa = sa_dir("skip");
+    let token = sa.join("forge-token");
+    std::fs::write(&token, "ftok\n").unwrap();
+    let (f, data) = fake(json!({}));
+    let forge = support::start(|r| {
+        if r.header("Authorization") != Some("token ftok") {
+            return (401, "{}".into());
+        }
+        let Some(repo) = r
+            .path
+            .strip_prefix("/api/v1/repos/o/")
+            .and_then(|p| p.strip_suffix("/pulls?state=open&limit=50"))
+        else {
+            return (404, "{}".into());
+        };
+        let list = |heads: &[&str]| {
+            Value::from(
+                heads
+                    .iter()
+                    .map(|h| json!({"head": {"ref": h}}))
+                    .collect::<Vec<_>>(),
+            )
+            .to_string()
+        };
+        match repo {
+            "none" => (200, list(&[])),
+            "other" => (200, list(&["feature/x"])),
+            "bot" => (200, list(&["feature/x", "renovate/all"])),
+            "full" => (200, list(&["feature/x"; 50])),
+            "odd" => (200, json!({"message": "no"}).to_string()),
+            _ => (404, "{}".into()),
+        }
+    });
+    let api = format!("{}/api/v1", forge.url);
+    let ask = |kind: &str, repo: &str, api: &str| {
+        let out = settings(
+            Command::new(BIN)
+                .args(["record", kind, repo])
+                .env("EVENT_API", &f.url)
+                .env("EVENT_SA_DIR", &sa)
+                .env("EVENT_FORGE_API", api)
+                .env("EVENT_FORGE_TOKEN", &token),
+        )
+        .output()
+        .unwrap();
+        assert!(out.status.success(), "{kind} {repo}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for repo in ["o/none", "o/other"] {
+        assert_eq!(
+            ask("rebasered", repo, &api),
+            format!("event-record: rebasered skipped ({repo}): no open renovate proposal\n")
+        );
+    }
+    assert!(keys(&data).is_empty(), "a skipped repository was recorded");
+    for repo in ["o/bot", "o/full", "o/odd", "o/gone"] {
+        ask("rebasered", repo, &api);
+        assert!(
+            keys(&data).contains(&format!("rebasered.{}", h(repo))),
+            "{repo}"
+        );
+    }
+    ask("replicate", "o/none", &api);
+    assert!(keys(&data).contains(&format!("replicate.{}", h("o/none"))));
+    // no forge setting, and a refused read: recorded
+    ask("rebasered", "o/none", "");
+    assert!(keys(&data).contains(&format!("rebasered.{}", h("o/none"))));
+    std::fs::write(&token, "wrong\n").unwrap();
+    ask("rebasered", "o/other", &api);
+    assert!(keys(&data).contains(&format!("rebasered.{}", h("o/other"))));
+}

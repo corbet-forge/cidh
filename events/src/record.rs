@@ -4,11 +4,13 @@
 //! Keys: `store` and `storel` (value: the time of the last event; `storel` accepts an optional second argument
 //! such as `lfs` from `cfrg-serve` `/hooks/store`), and
 //! `<kind>.<16 hex of sha256(OWNER/REPO)>` for replicate, rebasered and ciswitch (value: OWNER/REPO).
+//! `rebasered` is not recorded for a repository the forge says has no open Renovate proposal (`forge.rs`).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
+use crate::forge::no_open_proposal;
 use crate::kube::Kube;
 use crate::names::{key_for, utc_stamp, valid_repo};
 use crate::settings::Settings;
@@ -55,6 +57,11 @@ pub fn record(kube: &Kube, settings: &Settings, args: &[String]) -> Result<Strin
         .unwrap_or_default()
         .as_secs();
     let (key, value) = key_and_value(args, now)?;
+    if args.first().is_some_and(|k| k == "rebasered") && no_open_proposal(&value) {
+        return Ok(format!(
+            "event-record: rebasered skipped ({value}): no open renovate proposal"
+        ));
+    }
     let body = json!({"data": {key.clone(): value}}).to_string();
     kube.send_json(
         "PATCH",
