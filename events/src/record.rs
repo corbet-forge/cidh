@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
-use crate::forge::no_open_proposal;
+use crate::forge::Forge;
 use crate::kube::Kube;
 use crate::names::{key_for, utc_stamp, valid_repo};
 use crate::settings::Settings;
@@ -57,10 +57,14 @@ pub fn record(kube: &Kube, settings: &Settings, args: &[String]) -> Result<Strin
         .unwrap_or_default()
         .as_secs();
     let (key, value) = key_and_value(args, now)?;
-    if args.first().is_some_and(|k| k == "rebasered") && no_open_proposal(&value) {
-        return Ok(format!(
-            "event-record: rebasered skipped ({value}): no open renovate proposal"
-        ));
+    if args.first().is_some_and(|k| k == "rebasered") {
+        // a missing setting refuses: without it every event would start the Job, and nobody would notice
+        let forge = Forge::from_env().map_err(|message| Failure { code: 1, message })?;
+        if forge.no_open_proposal(&value) {
+            return Ok(format!(
+                "event-record: rebasered skipped ({value}): no open renovate proposal"
+            ));
+        }
     }
     let body = json!({"data": {key.clone(): value}}).to_string();
     kube.send_json(

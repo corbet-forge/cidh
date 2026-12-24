@@ -3,8 +3,8 @@
 //! reading code takes each variable's name from its entry, so `settings --required` cannot drift from what the
 //! program reads.
 //!
-//! Every command (`record`, `follow`, `run`) reads the settings the same way and refuses to start without each
-//! of them.
+//! Every command (`record`, `follow`, `run`) reads the `CIDH_EVENTS_*` settings the same way and refuses to start
+//! without each of them; `record rebasered` alone also needs the three `EVENT_FORGE_*` settings.
 
 use std::io::Write;
 
@@ -36,11 +36,35 @@ pub const CIDH_EVENTS_TEMPLATE_LABEL: Required = Required {
     what: "the label key that marks a Job's CronJob template",
 };
 
+/// `EVENT_FORGE_API`: the forge API base `record rebasered` asks.
+pub const EVENT_FORGE_API: Required = Required {
+    name: "EVENT_FORGE_API",
+    commands: &["record rebasered"],
+    what: "the forge API base, for example https://forge.example/api/v1",
+};
+
+/// `EVENT_FORGE_TOKEN`: the file holding the read token.
+pub const EVENT_FORGE_TOKEN: Required = Required {
+    name: "EVENT_FORGE_TOKEN",
+    commands: &["record rebasered"],
+    what: "the file holding a forge read token",
+};
+
+/// `EVENT_FORGE_CA`: the authority of the forge API base.
+pub const EVENT_FORGE_CA: Required = Required {
+    name: "EVENT_FORGE_CA",
+    commands: &["record rebasered"],
+    what: "the certificate authority file of the forge API",
+};
+
 /// Every required setting, in the order `settings --required` prints them (each name once).
 pub const REQUIRED: &[Required] = &[
     CIDH_EVENTS_NAMESPACE,
     CIDH_EVENTS_CONFIGMAP,
     CIDH_EVENTS_TEMPLATE_LABEL,
+    EVENT_FORGE_API,
+    EVENT_FORGE_TOKEN,
+    EVENT_FORGE_CA,
 ];
 
 /// The `settings` subcommand: `--required` lists every required setting's name, one per line;
@@ -90,15 +114,17 @@ impl Settings {
 
     /// `from_env` with the environment replaced by a lookup (a test needs no process environment).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Settings, String> {
-        let required = |r: &Required| {
-            get(r.name)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| format!("{}: names {}; there is no default", r.name, r.what))
-        };
         Ok(Settings {
-            namespace: required(&CIDH_EVENTS_NAMESPACE)?,
-            configmap: required(&CIDH_EVENTS_CONFIGMAP)?,
-            template_label: required(&CIDH_EVENTS_TEMPLATE_LABEL)?,
+            namespace: required(get, &CIDH_EVENTS_NAMESPACE)?,
+            configmap: required(get, &CIDH_EVENTS_CONFIGMAP)?,
+            template_label: required(get, &CIDH_EVENTS_TEMPLATE_LABEL)?,
         })
     }
+}
+
+/// The value of one required setting, or the refusal that names it.
+pub fn required(get: &dyn Fn(&str) -> Option<String>, r: &Required) -> Result<String, String> {
+    get(r.name)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{}: names {}; there is no default", r.name, r.what))
 }

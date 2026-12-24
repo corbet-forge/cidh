@@ -97,6 +97,10 @@ fn settings(cmd: &mut Command) -> &mut Command {
     cmd.env("CIDH_EVENTS_NAMESPACE", "forge-bridge")
         .env("CIDH_EVENTS_CONFIGMAP", "eventjobs")
         .env("CIDH_EVENTS_TEMPLATE_LABEL", "example.org/template")
+        // the forge question of `record rebasered`: no token to read, so it records
+        .env("EVENT_FORGE_API", "http://forge.invalid/api/v1")
+        .env("EVENT_FORGE_TOKEN", "/nonexistent/token")
+        .env("EVENT_FORGE_CA", "/nonexistent/ca.crt")
 }
 
 fn record(f: &support::Fake, sa: &PathBuf, args: &[&str]) -> Output {
@@ -822,16 +826,14 @@ fn rebasered_is_skipped_only_on_a_complete_answer_without_a_proposal() {
     });
     let api = format!("{}/api/v1", forge.url);
     let ask = |kind: &str, repo: &str, api: &str| {
-        let out = settings(
-            Command::new(BIN)
-                .args(["record", kind, repo])
-                .env("EVENT_API", &f.url)
-                .env("EVENT_SA_DIR", &sa)
-                .env("EVENT_FORGE_API", api)
-                .env("EVENT_FORGE_TOKEN", &token),
-        )
-        .output()
-        .unwrap();
+        let mut cmd = Command::new(BIN);
+        let out = settings(cmd.args(["record", kind, repo]))
+            .env("EVENT_API", &f.url)
+            .env("EVENT_SA_DIR", &sa)
+            .env("EVENT_FORGE_API", api)
+            .env("EVENT_FORGE_TOKEN", &token)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{kind} {repo}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
@@ -851,9 +853,25 @@ fn rebasered_is_skipped_only_on_a_complete_answer_without_a_proposal() {
     }
     ask("replicate", "o/none", &api);
     assert!(keys(&data).contains(&format!("replicate.{}", h("o/none"))));
-    // no forge setting, and a refused read: recorded
-    ask("rebasered", "o/none", "");
-    assert!(keys(&data).contains(&format!("rebasered.{}", h("o/none"))));
+    // a missing setting refuses and records nothing (the other kinds do not ask)
+    for missing in ["EVENT_FORGE_API", "EVENT_FORGE_TOKEN", "EVENT_FORGE_CA"] {
+        let run = |kind: &str| {
+            let mut cmd = Command::new(BIN);
+            cmd.args(["record", kind, "o/none"])
+                .env("EVENT_API", &f.url)
+                .env("EVENT_SA_DIR", &sa);
+            settings(&mut cmd).env_remove(missing).output().unwrap()
+        };
+        let out = run("rebasered");
+        assert_eq!(out.status.code(), Some(1), "{missing}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(missing),
+            "{out:?}"
+        );
+        assert!(!keys(&data).contains(&format!("rebasered.{}", h("o/none"))));
+        assert!(run("replicate").status.success(), "{missing}");
+    }
+    // a refused read: recorded
     std::fs::write(&token, "wrong\n").unwrap();
     ask("rebasered", "o/other", &api);
     assert!(keys(&data).contains(&format!("rebasered.{}", h("o/other"))));

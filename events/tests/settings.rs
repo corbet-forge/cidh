@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use cidh_events::forge::Forge;
 use cidh_events::settings::{REQUIRED, Settings};
 
 const BIN: &str = env!("CARGO_BIN_EXE_cidh-events");
@@ -13,6 +14,9 @@ fn dummy(name: &str) -> String {
         "CIDH_EVENTS_NAMESPACE" => "forge-bridge".into(),
         "CIDH_EVENTS_CONFIGMAP" => "eventjobs".into(),
         "CIDH_EVENTS_TEMPLATE_LABEL" => "example.org/template".into(),
+        "EVENT_FORGE_API" => "https://forge.example/api/v1".into(),
+        "EVENT_FORGE_TOKEN" => "/dummy/token".into(),
+        "EVENT_FORGE_CA" => "/dummy/ca.crt".into(),
         other => panic!("no dummy value for {other}"),
     }
 }
@@ -135,4 +139,23 @@ fn nothing_else_is_required() {
         assert!(!names().contains(&name), "{name}");
     }
     assert!(Settings::from_lookup(&get).is_ok());
+}
+
+#[test]
+fn record_rebasered_needs_the_three_forge_settings() {
+    let want: Vec<&str> = REQUIRED
+        .iter()
+        .filter(|r| r.commands.contains(&"record rebasered"))
+        .map(|r| r.name)
+        .collect();
+    assert_eq!(
+        want,
+        ["EVENT_FORGE_API", "EVENT_FORGE_TOKEN", "EVENT_FORGE_CA"]
+    );
+    assert!(Forge::from_lookup(&lookup(&want)).is_ok());
+    for missing in &want {
+        let some: Vec<&str> = want.iter().filter(|n| *n != missing).copied().collect();
+        let err = Forge::from_lookup(&lookup(&some)).err().unwrap();
+        assert!(err.contains(missing), "without {missing}: {err}");
+    }
 }

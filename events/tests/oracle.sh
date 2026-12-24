@@ -5,6 +5,8 @@
 # usage: oracle.sh WORKLOADS_CHECKOUT CIDH_EVENTS_BINARY
 set -euo pipefail
 export CIDH_EVENTS_NAMESPACE=forge-bridge CIDH_EVENTS_CONFIGMAP=eventjobs CIDH_EVENTS_TEMPLATE_LABEL=corbet.ch/template
+# `record rebasered` asks the forge; no token to read here, so both sides record
+export EVENT_FORGE_API=http://forge.invalid/api/v1 EVENT_FORGE_TOKEN=/nonexistent/token EVENT_FORGE_CA=/nonexistent/ca.crt
 workloads=$(cd "$1" && pwd) bin=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 old_hooks=$workloads/${HOOKS_SUBDIR:?HOOKS_SUBDIR names the hooks directory inside the workloads checkout}
 t=$(mktemp -d); trap 'rm -r -- "$t"' EXIT

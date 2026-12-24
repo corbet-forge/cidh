@@ -7,7 +7,7 @@
 //! lines, the key scheme, the Job's labels and the exit codes are the old scripts'.
 
 pub mod follow;
-mod forge;
+pub mod forge;
 pub mod kube;
 pub mod names;
 pub mod record;
