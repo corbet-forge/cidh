@@ -7,8 +7,9 @@
 //! * 2 arguments `REPOSITORY TAG`: a published release; the tag is resolved to its commit by the forge (anonymously first,
 //!   then with the dispatch token) and THAT commit is dispatched.
 //!
-//! A refused request exits 2 and nothing else does. One log line per decision. A dispatch that does not succeed is logged
-//! and NOT repeated: the next green upstream commit (or release, or a manual dispatch) repairs it.
+//! A refused request exits 2. A dispatch that was owed and not made exits 1: a dispatch the forge did not accept, no
+//! token, or a catalog, declaration or tag that could not be read. One log line per decision. A failed dispatch is not
+//! repeated here: `catch-up` (the daily run), the next green upstream commit or a manual dispatch makes it up.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -102,6 +103,9 @@ impl Out<'_> {
     pub fn log_err_raw(&mut self, text: &str) {
         let _ = writeln!(self.err, "{text}");
     }
+    pub(crate) fn log_raw(&mut self, text: &str) {
+        let _ = writeln!(self.out, "{text}");
+    }
     fn log(&mut self, text: &str) {
         let _ = writeln!(self.out, "downsync: {text}");
     }
@@ -145,14 +149,14 @@ fn first12(s: &str) -> &str {
     s.get(..12).unwrap_or(s)
 }
 
-fn plain(v: &Value) -> String {
+pub(crate) fn plain(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
 }
 
-/// Run the command; the exit code (2 for a refused request, 0 otherwise).
+/// Run the command; the exit code (2 for a refused request, 1 for an owed dispatch that was not made, 0 otherwise).
 pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
     // 1. the shape of the arguments
     let refuse = |o: &mut Out, why: &str| {
@@ -211,7 +215,7 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
             o.log_err(&format!(
                 "no dispatch token: nothing dispatched for {event_repo} {what}"
             ));
-            return 0;
+            return 1;
         }
     };
     let api = &cfg.api;
@@ -231,15 +235,12 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
     }
 
     // 1. Which enrolled downstreams follow the repository of the event?
-    let downstreams: Vec<String> = std::fs::read_to_string(&cfg.catalog)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| {
-            v.get("downstreams")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().map(plain).collect())
-        })
-        .unwrap_or_default();
+    let mut failed = false;
+    let downstreams = downstreams(&cfg.catalog).unwrap_or_else(|| {
+        o.log("the catalog is unreadable, nothing dispatched");
+        failed = true;
+        Vec::new()
+    });
     let mut followers = Vec::new();
     for downstream in &downstreams {
         if !names::owner_repo(downstream) {
@@ -256,6 +257,8 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
             o.log(&format!(
                 "downstream {downstream}: declaration unreadable (HTTP {status}), skipped"
             ));
+            // 404 is an answer (no declaration); anything else may hide a follower
+            failed |= status != "404";
             continue;
         }
         let upstream = serde_json::from_slice::<Value>(&body)
@@ -292,7 +295,7 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
         }
         if status != "200" {
             o.log(&format!("release {event_repo} {tag}: the tag is unreadable (HTTP {status}), nothing dispatched"));
-            return 0;
+            return 1;
         }
         let sha = serde_json::from_slice::<Value>(&body)
             .ok()
@@ -304,7 +307,7 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
             .unwrap_or_default();
         if !names::commit(&sha) {
             o.log(&format!("release {event_repo} {tag}: the forge named no commit for the tag, nothing dispatched"));
-            return 0;
+            return 1;
         }
         commit = sha;
         o.log(&format!(
@@ -330,9 +333,12 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
             "404" => o.log(&format!(
                 "downstream {downstream}: dispatch 404 (workflow not present yet)"
             )),
-            _ => o.log(&format!(
-                "downstream {downstream}: dispatch HTTP {status} (not repeated)"
-            )),
+            _ => {
+                failed = true;
+                o.log(&format!(
+                    "downstream {downstream}: dispatch HTTP {status} (not repeated)"
+                ));
+            }
         }
     }
     if release {
@@ -347,5 +353,17 @@ pub fn run(http: &dyn Http, cfg: &Config, args: &[String], o: &mut Out) -> i32 {
             followers.len()
         ));
     }
-    0
+    i32::from(failed)
+}
+
+/// The downstreams of a catalog file; `None` when it is not one.
+pub(crate) fn downstreams(catalog: &std::path::Path) -> Option<Vec<String>> {
+    std::fs::read_to_string(catalog)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| {
+            v.get("downstreams")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(plain).collect())
+        })
 }

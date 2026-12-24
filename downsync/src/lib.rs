@@ -7,6 +7,7 @@
 //! `lockrefresh` (one request) dispatch the lock refresh of the dependents of a released crate. The transport is
 //! cidf's `http::Http`, so a proof can put a fake forge behind it.
 
+pub mod catch_up;
 pub mod dispatch;
 pub mod enroll;
 pub mod hook;

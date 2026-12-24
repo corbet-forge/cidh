@@ -29,7 +29,14 @@ pub const DOWNSYNC_API: Required = Required {
 /// `DOWNSYNC_FORGE_HOSTS`: the primary forge's URL prefixes.
 pub const DOWNSYNC_FORGE_HOSTS: Required = Required {
     name: "DOWNSYNC_FORGE_HOSTS",
-    commands: &["dispatch", "downsync", "handoff", "enroll", "enroll hook"],
+    commands: &[
+        "dispatch",
+        "downsync",
+        "handoff",
+        "enroll",
+        "enroll hook",
+        "catch-up",
+    ],
     what: "names the primary forge's URL prefixes, comma separated, for example https://git.example/,https://forge.example/; there is no default",
 };
 
@@ -49,6 +56,7 @@ pub const DOWNSYNC_FORGE_API: Required = Required {
         "enroll",
         "enroll hook",
         "lockrefresh",
+        "catch-up",
     ],
     what: "names the Forgejo API base (or FORGEJO_URL), for example https://forge.example/api/v1; there is no default",
 };
@@ -74,10 +82,17 @@ pub const RELEASE_LOCK_REFRESH_API: Required = Required {
     what: "names the Forgejo API base, for example https://forge.example/api/v1; there is no default",
 };
 
+/// `DOWNSYNC_CATCH_UP_HOURS`: how far back `catch-up` looks for releases that were not handed over.
+pub const DOWNSYNC_CATCH_UP_HOURS: Required = Required {
+    name: "DOWNSYNC_CATCH_UP_HOURS",
+    commands: &["catch-up"],
+    what: "names the hours back catch-up looks for releases, a whole number above 0; there is no default",
+};
+
 /// `DOWNSYNC_CATALOG_REPO`: `owner/repo` holding the live catalog.
 pub const DOWNSYNC_CATALOG_REPO: Required = Required {
     name: "DOWNSYNC_CATALOG_REPO",
-    commands: &["downsync", "handoff", "enroll hook"],
+    commands: &["downsync", "handoff", "enroll hook", "catch-up"],
     what: "names the repository (owner/repo) of the live catalog; there is no default",
 };
 
@@ -116,6 +131,7 @@ pub const REQUIRED: &[Required] = &[
     RELEASE_LOCK_REFRESH_SPOOL,
     RP_CATALOG,
     RELEASE_LOCK_REFRESH_API,
+    DOWNSYNC_CATCH_UP_HOURS,
 ];
 
 /// The `settings` subcommand: `--required` lists every required setting's name, one per line;

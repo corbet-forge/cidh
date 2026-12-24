@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cidf::http::{Client, Redirects, Settings};
+use downsync::catch_up;
 use downsync::dispatch::{self, Config, Out, USER_AGENT as DISPATCH_AGENT};
 use downsync::enroll;
 use downsync::hook::{self, Paths, Transports};
 use downsync::lock_refresh;
 
-const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | lock-refresh | lockrefresh OWNER/REPO TAG | settings --required [--json]";
+const USAGE: &str = "usage: cidh-downsync dispatch|downsync ARGS... | handoff OWNER/REPO TAG | enroll check|apply|prune [OPTIONS] | enroll hook OWNER/REPO [AFTER] | lock-refresh | lockrefresh OWNER/REPO TAG | catch-up | settings --required [--json]";
 
 fn client(secs: u64) -> Arc<Client> {
     Arc::new(Client::with(Settings {
@@ -73,6 +74,15 @@ fn main() -> ExitCode {
             },
             &Paths::from_env(),
             rest,
+            &mut o,
+        ),
+        "catch-up" if rest.is_empty() => catch_up::run(
+            &Transports {
+                catalog: client(30),
+                dispatch: client(20),
+            },
+            &Paths::from_env(),
+            std::env::var(downsync::required::DOWNSYNC_CATCH_UP_HOURS.name).ok(),
             &mut o,
         ),
         "lock-refresh" => {

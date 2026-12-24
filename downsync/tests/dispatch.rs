@@ -271,7 +271,7 @@ fn t4_any_other_dispatch_failure_is_logged_and_never_retried() {
             true,
             &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
         );
-        assert_eq!(r.status, 0, "4({code})");
+        assert_eq!(r.status, 1, "4({code})");
         expect(&r, "4", "(not repeated)");
         assert_eq!(
             f.posts(),
@@ -332,7 +332,7 @@ fn t7_no_dispatch_token_calls_nothing() {
         false,
         &["example-org/example-cli", SHA, "ci.yml", "main", "success"],
     );
-    assert_eq!(r.status, 0);
+    assert_eq!(r.status, 1);
     assert!(r.err.contains("no dispatch token"), "{}", r.err);
     assert!(f.calls().is_empty());
 }
@@ -438,7 +438,7 @@ fn t11_an_unreadable_tag_or_one_without_a_commit_dispatches_nothing() {
             body,
         );
         let r = go(&f, true, &["example-org/example-cli", "v0.3.0"]);
-        assert_eq!(r.status, 0, "11({status}:{body})");
+        assert_eq!(r.status, 1, "11({status}:{body})");
         assert_eq!(f.posts(), 0);
         if status == 404 {
             expect(
@@ -501,7 +501,7 @@ fn t13_a_refused_release_request_exits_two_before_any_call() {
 fn t14_a_release_without_a_token_calls_nothing() {
     let f = Fake::default();
     let r = go(&f, false, &["example-org/example-cli", "v0.1.0"]);
-    assert_eq!(r.status, 0);
+    assert_eq!(r.status, 1);
     assert!(
         r.err
             .contains("no dispatch token: nothing dispatched for example-org/example-cli v0.1.0"),

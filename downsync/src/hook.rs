@@ -145,7 +145,7 @@ fn read_live_catalog(http: &dyn Http, paths: &Paths, file: &Path) -> bool {
 }
 
 /// A private directory (0700) that is removed when the run ends, and on HUP, INT and TERM.
-struct PrivateDir(PathBuf);
+pub(crate) struct PrivateDir(PathBuf);
 
 impl PrivateDir {
     fn create(base: &Path) -> std::io::Result<PrivateDir> {
@@ -191,12 +191,16 @@ fn remove_on_signals(dir: &Path) {
     });
 }
 
-/// `/hooks/downsync`: `REPOSITORY COMMIT ci.yml main success`, or `REPOSITORY TAG`, into the dispatch.
-pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
-    if let Err(e) = paths.require(false) {
-        o.log_err_raw(&e);
-        return 1;
-    }
+/// The catalog (the live one, else the copy beside the script) and the credentials directory of a run: the pod's,
+/// or a private one holding the dispatch token the enrollment minted last.
+pub(crate) struct Prepared {
+    pub catalog: PathBuf,
+    pub credentials: PathBuf,
+    /// removed when dropped
+    pub private: Option<PrivateDir>,
+}
+
+pub(crate) fn prepare(t: &Transports, paths: &Paths, o: &mut Out) -> Option<Prepared> {
     let live = paths.work.join("downsync.json");
     let catalog = if read_live_catalog(&*t.catalog, paths, &live) {
         live
@@ -216,7 +220,7 @@ pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> 
             Ok(d) => d,
             Err(e) => {
                 o.log_err_raw(&format!("mktemp: {e}"));
-                return 1;
+                return None;
             }
         };
         remove_on_signals(&dir.0);
@@ -226,12 +230,33 @@ pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> 
         ] {
             if let Err(e) = fs::copy(&from, dir.0.join(name)) {
                 o.log_err_raw(&format!("cp: {}: {e}", from.display()));
-                return 1;
+                return None;
             }
         }
         credentials = dir.0.clone();
         private = Some(dir);
     }
+    Some(Prepared {
+        catalog,
+        credentials,
+        private,
+    })
+}
+
+/// `/hooks/downsync`: `REPOSITORY COMMIT ci.yml main success`, or `REPOSITORY TAG`, into the dispatch.
+pub fn downsync(t: &Transports, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
+    if let Err(e) = paths.require(false) {
+        o.log_err_raw(&e);
+        return 1;
+    }
+    let Some(Prepared {
+        catalog,
+        credentials,
+        private,
+    }) = prepare(t, paths, o)
+    else {
+        return 1;
+    };
     let cfg = Config {
         catalog,
         api: paths.api.clone(),

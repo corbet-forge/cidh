@@ -6,11 +6,6 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
-### Changed
-- `cidh-events record rebasered` records nothing for a repository that has no open `renovate/*` pull request, when
-  `EVENT_FORGE_API`, `EVENT_FORGE_TOKEN` (a file) and, for `https`, `EVENT_FORGE_CA` are set and the forge gives a
-  complete answer. Otherwise it records as before.
-
 ## [0.5.7]
 
 ### Added
@@ -25,6 +20,21 @@ All notable changes are recorded here. The format follows
   (`STORE_PREFIXES=lfs`), coalescing independently from `store`.
 - `cfrg-serve` `/hooks/store`: a `push` of a tag (`refs/tags/*`) plans the `storel` job (key and argument `lfs`), so the
   deployment copies the LFS objects at once instead of at the next hourly run; tag pushes while a copy is queued are one copy.
+- `cidh-downsync catch-up`: for each downstream, dispatch the upstream's newest green commit when its `main` lacks it
+  and no release of either runs; report (never send) a release of the release catalog, published in the last
+  `DOWNSYNC_CATCH_UP_HOURS`, without a `release-publish` status. Exit 1 names every repository still owed.
+- `cfrg-serve`: the place hook has a worker of its own; the copy hook also takes `renamed` and `transferred`. Deploy
+  only with a cfrg whose run of one repository leaves the copy to its writer.
+
+### Changed
+- `cidh-events record rebasered` records nothing for a repository that has no open `renovate/*` pull request. It now
+  refuses to start without `EVENT_FORGE_API`, `EVENT_FORGE_TOKEN` (a file) and `EVENT_FORGE_CA`.
+- `cidh-downsync dispatch`, `downsync` and `handoff` exit 1 when a dispatch they owed was not made (the forge refused
+  it, no token, or the catalog, a declaration or the tag could not be read).
+- `relay`: the Flux confirmation and the wake re-send run on `cevt`'s retry loop and policy (`WAKE_CONFIRM_*`, off by
+  default); the exhausted line also names attempts and elapsed time.
+- `cfrg-serve`: the credential directory is read through `cidk::leaf`; `Debug` output redacts the values.
+- `sha2` 0.11 and `hmac` 0.13.
 
 ## [0.5.6]
 

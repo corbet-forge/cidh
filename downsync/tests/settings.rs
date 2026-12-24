@@ -20,6 +20,7 @@ fn dummy(name: &str) -> String {
         "DOWNSYNC_COMMIT_NAME" => "Example Maintainer".into(),
         "DOWNSYNC_COMMIT_EMAIL" => "maint@example.invalid".into(),
         "DOWNSYNC_HANDOFF_TARGET" => "user@release.example".into(),
+        "DOWNSYNC_CATCH_UP_HOURS" => "48".into(),
         "RELEASE_LOCK_REFRESH_SPOOL" => "/nonexistent/spool".into(),
         "RP_CATALOG" => "/nonexistent/release-catalog.json".into(),
         "RELEASE_LOCK_REFRESH_API" => "https://forge.example/api/v1".into(),
