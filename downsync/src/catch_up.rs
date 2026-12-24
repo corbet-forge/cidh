@@ -10,6 +10,8 @@
 //!   and still has no status is named one last time in the output; it no longer fails the run. The release host sets
 //!   that status on every release it took, whoever sent it, so releases from before a switch do not ring.
 //!
+//! With `dry` nothing is dispatched: what would be is named, and everything is read as in a real run.
+//!
 //! Exit 1 when something is owed and was not made, or could not be told: the last line names every such repository.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -258,7 +260,7 @@ fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Missed, Stri
 }
 
 /// Run the command; 1 when something owed was not made or could not be told.
-pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, o: &mut Out) -> i32 {
+pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &mut Out) -> i32 {
     if let Err(e) = paths.require(false) {
         o.log_err_raw(&e);
         return 1;
@@ -301,6 +303,12 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, o: &mut Out) ->
     for downstream in followers.iter().filter(|d| names::owner_repo(d)) {
         match owed(&forge, paths, downstream) {
             Ok(Owed::Nothing(why)) => o.log_raw(&format!("catch-up: {downstream}: {why}")),
+            Ok(Owed::Dispatch(sha)) if dry => {
+                let short = sha.get(..12).unwrap_or(&sha);
+                o.log_raw(&format!(
+                    "catch-up: {downstream}: would dispatch {short} (dry run)"
+                ));
+            }
             Ok(Owed::Dispatch(sha)) => {
                 let (status, _) = forge.send(
                     Method::Post,

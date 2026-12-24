@@ -93,6 +93,10 @@ fn published(hours: u64) -> String {
 }
 
 fn run(name: &str, forge: Forge) -> (i32, String, String, Vec<String>) {
+    run_as(name, forge, false)
+}
+
+fn run_as(name: &str, forge: Forge, dry: bool) -> (i32, String, String, Vec<String>) {
     let dir = std::env::temp_dir().join(format!("catch-up-{name}-{}", std::process::id()));
     for sub in ["hooks", "credentials", "work"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
@@ -133,6 +137,7 @@ fn run(name: &str, forge: Forge) -> (i32, String, String, Vec<String>) {
         &t,
         &paths,
         Some("48".into()),
+        dry,
         &mut Out {
             out: &mut out,
             err: &mut err,
@@ -171,6 +176,16 @@ fn a_downstream_that_is_behind_is_dispatched_the_newest_green_commit() {
     )));
     assert!(
         out.contains(&format!("{DOWN}: dispatched 0123456789ab")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_dry_run_names_the_dispatch_and_sends_nothing() {
+    let (code, out, err, posts) = run_as("dry", forge(&[HANDED]), true);
+    assert_eq!((code, posts.len()), (0, 0), "{out}{err}");
+    assert!(
+        out.contains(&format!("{DOWN}: would dispatch 0123456789ab")),
         "{out}"
     );
 }

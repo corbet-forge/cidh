@@ -20,7 +20,7 @@ All notable changes are recorded here. The format follows
   (`STORE_PREFIXES=lfs`), coalescing independently from `store`.
 - `cfrg-serve` `/hooks/store`: a `push` of a tag (`refs/tags/*`) plans the `storel` job (key and argument `lfs`), so the
   deployment copies the LFS objects at once instead of at the next hourly run; tag pushes while a copy is queued are one copy.
-- `cidh-downsync catch-up`: for each downstream, dispatch the upstream's newest green commit when its `main` lacks it
+- `cidh-downsync catch-up [--dry-run]`: for each downstream, dispatch the upstream's newest green commit when its `main` lacks it
   and no release of either runs; report (never send) a release of the release catalog, published in the last
   `DOWNSYNC_CATCH_UP_HOURS`, without a `release-publish` status; one that left that look-back within the last day is
   named one last time. Exit 1 names every repository still owed.
