@@ -385,6 +385,14 @@ fn the_door_refuses_what_it_should() {
             .iter()
             .any(|l| l == "refused: bad signature")
     );
+    // no signature header, and an empty one
+    for signature in [None, Some("")] {
+        assert_eq!(
+            r.handle(&req("/api/webhook", "push", b"{}", signature), "p")
+                .status,
+            403
+        );
+    }
     // a correctly signed body that is not JSON
     let mut mac = Hmac::<Sha256>::new_from_slice(b"s3cret").unwrap();
     mac.update(b"nope");
