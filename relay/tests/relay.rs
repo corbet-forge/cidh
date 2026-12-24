@@ -8,7 +8,7 @@ use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use relay::config::Config;
 use relay::core::{Request, Response};
 use relay::flux::{Code, Flux};

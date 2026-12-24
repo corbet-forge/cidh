@@ -23,6 +23,7 @@ cfgj = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cghb = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cevt = { git = "https://git.corbet.ch/corbet-infra/chqe.git", branch = "main" }
 sha2 = "0.11"
+hex = "0.4"
 tempfile = "3"
 
 [workspace.lints.rust]
