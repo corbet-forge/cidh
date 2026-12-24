@@ -225,14 +225,38 @@ fn a_release_that_was_not_handed_over_is_reported_and_nothing_is_sent_for_it() {
 }
 
 #[test]
+fn a_release_that_just_left_the_look_back_is_named_a_last_time_and_fails_nothing() {
+    let taken = ("/compare/main...", 200, r#"{"total_commits":0}"#);
+    let list = format!(
+        r#"[{{"tag_name":"v0.9.0","draft":false,"published_at":"{}"}}]"#,
+        published(60)
+    );
+    let tag = format!(r#"{{"commit":{{"sha":"{SHA}"}}}}"#);
+    let (code, out, err, _) = run(
+        "left",
+        forge(&[
+            taken,
+            ("/releases?", 200, &list),
+            ("/tags/v0.9.0", 200, &tag),
+        ]),
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains(&format!("{UP}: release v0.9.0")) && out.contains("for the last time"),
+        "{out}"
+    );
+}
+
+#[test]
 fn an_old_release_a_draft_and_a_running_release_are_not_reported() {
     let taken = ("/compare/main...", 200, r#"{"total_commits":0}"#);
     let old = format!(
         r#"[{{"tag_name":"v0.9.0","draft":false,"published_at":"{}"}},{{"tag_name":"v2.0.0","draft":true}}]"#,
-        published(72)
+        published(73)
     );
     let (code, out, err, _) = run("old", forge(&[taken, ("/releases?", 200, &old)]));
     assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("v0.9.0"), "{out}");
     let at = format!("/repos/{UP}/actions/runs?workflow_id=release.yml&status=running");
     let (code, out, err, _) = run(
         "releasing",

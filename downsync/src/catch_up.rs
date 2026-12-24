@@ -6,7 +6,9 @@
 //!   Nothing is dispatched while a `release.yml` run of the upstream or the downstream runs or waits.
 //! * handoff: nothing is sent. A release of a repository of the release catalog that was published in the last
 //!   `DOWNSYNC_CATCH_UP_HOURS` and carries no `release-publish` status is reported (packaging tags `aur/...` have no
-//!   release and are not seen).
+//!   release and are not seen). A release that left the look-back within the last day, so since the daily run before,
+//!   and still has no status is named one last time in the output; it no longer fails the run. The release host sets
+//!   that status on every release it took, whoever sent it, so releases from before a switch do not ring.
 //!
 //! Exit 1 when something is owed and was not made, or could not be told: the last line names every such repository.
 
@@ -22,6 +24,12 @@ use crate::required;
 
 /// Commits of the upstream branch looked through for a green one.
 const DEPTH: usize = 10;
+
+/// Releases of one repository looked through.
+const RELEASES: usize = 50;
+
+/// The interval of the daily run: what left the look-back within it is named a last time.
+const DAY: i64 = 86_400;
 
 struct Forge<'a> {
     http: &'a dyn Http,
@@ -196,12 +204,22 @@ fn code_release_tag(tag: &str) -> bool {
             .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// The releases of `repo` published since `since` that the release host has left no status on.
-fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Vec<String>, String> {
+/// The releases of a repository that the release host has left no status on.
+#[derive(Default)]
+struct Missed {
+    /// published within the look-back: owed
+    owed: Vec<String>,
+    /// left the look-back within the last day: named, no longer owed
+    last: Vec<String>,
+}
+
+fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Missed, String> {
     let releases = forge
-        .get(&format!("/repos/{repo}/releases?draft=false&limit={DEPTH}"))
+        .get(&format!(
+            "/repos/{repo}/releases?draft=false&limit={RELEASES}"
+        ))
         .map_err(|s| format!("the releases are unreadable (HTTP {s})"))?;
-    let mut missed = Vec::new();
+    let mut missed = Missed::default();
     for release in releases.as_array().map(Vec::as_slice).unwrap_or_default() {
         let tag = release["tag_name"].as_str().unwrap_or_default();
         if release["draft"].as_bool() == Some(true) || !code_release_tag(tag) {
@@ -211,7 +229,7 @@ fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Vec<String>,
             .as_str()
             .and_then(epoch)
             .ok_or_else(|| format!("release {tag} has no readable time"))?;
-        if published < since {
+        if published < since - DAY {
             continue;
         }
         let sha = forge
@@ -229,7 +247,11 @@ fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Vec<String>,
                 .any(|s| s["context"].as_str() == Some("release-publish"))
         });
         if !handed && !forge.release_running(repo)? {
-            missed.push(tag.to_string());
+            if published < since {
+                missed.last.push(tag.to_string());
+            } else {
+                missed.owed.push(tag.to_string());
+            }
         }
     }
     Ok(missed)
@@ -312,8 +334,13 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, o: &mut Out) ->
     });
     for repo in published.iter().filter(|r| names::owner_repo(r)) {
         match not_handed_over(&forge, repo, since) {
-            Ok(tags) => {
-                for tag in tags {
+            Ok(missed) => {
+                for tag in missed.last {
+                    o.log_raw(&format!(
+                        "catch-up: {repo}: release {tag} has no release-publish status and left the look-back: named for the last time"
+                    ));
+                }
+                for tag in missed.owed {
                     failed.push(format!(
                         "{repo}: release {tag} has no release-publish status (hand it to the release host by hand)"
                     ));
