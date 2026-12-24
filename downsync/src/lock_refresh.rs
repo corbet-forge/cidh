@@ -211,10 +211,10 @@ fn catalog_crates(path: &Path, repo: &str) -> (Vec<String>, String) {
 }
 
 /// Whether `lock` (a root `Cargo.lock`) depends on the repository named `repo_name`: a `git+` source line whose
-/// URL holds `/<repo_name>.git` immediately followed by `?`, `#` or the closing quote (so a repository whose
-/// name merely contains it does not match), or a registry package of one of the crate names.
+/// URL holds `/<repo_name>` or `/<repo_name>.git` immediately followed by `?`, `#` or the closing quote (so a
+/// repository whose name merely contains it does not match), or a registry package of one of the crate names.
 fn lock_depends(lock: &str, repo_name: &str, crates: &[String]) -> bool {
-    let needle = format!("/{repo_name}.git");
+    let needle = format!("/{repo_name}");
     for line in lock.lines() {
         let Some(rest) = line.strip_prefix("source = \"git+") else {
             continue;
@@ -226,7 +226,10 @@ fn lock_depends(lock: &str, repo_name: &str, crates: &[String]) -> bool {
             let Some(pos) = rest[from..].find(&needle) else {
                 break;
             };
-            let after = from + pos + needle.len();
+            let mut after = from + pos + needle.len();
+            if rest[after..].starts_with(".git") {
+                after += ".git".len();
+            }
             if after <= quoted && matches!(rest[after..].chars().next(), Some('?' | '#' | '"')) {
                 return true;
             }
@@ -394,4 +397,31 @@ pub fn run_spool(http: &dyn Http, cfg: &LockRefreshConfig, spool_dir: &Path, o: 
     }
     log(o, &format!("{count} request(s) handled"));
     0
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::lock_depends;
+
+    #[test]
+    fn a_git_source_counts_with_and_without_dot_git() {
+        let source = |url: &str| format!("source = \"git+https://git.example/o/{url}\"\n");
+        for url in [
+            "tool.git?branch=main#1",
+            "tool.git#1",
+            "tool?branch=main#1",
+            "tool#1",
+            "tool",
+        ] {
+            assert!(lock_depends(&source(url), "tool", &[]), "{url}");
+        }
+        for url in [
+            "tool-extra?branch=main#1",
+            "tool.github#1",
+            "tool/sub#1",
+            "a-tool#1",
+        ] {
+            assert!(!lock_depends(&source(url), "tool", &[]), "{url}");
+        }
+    }
 }
