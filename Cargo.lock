@@ -284,7 +284,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 [[package]]
 name = "cfgj"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#2dc78979d5cb700c74f97b1130321ab175467c60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dde17c3e643733527af9ba64af860b0eedf075c7"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -349,7 +349,7 @@ dependencies = [
 [[package]]
 name = "cfrgf"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#2dc78979d5cb700c74f97b1130321ab175467c60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dde17c3e643733527af9ba64af860b0eedf075c7"
 dependencies = [
  "cfrgl",
  "cidf",
@@ -363,7 +363,7 @@ dependencies = [
 [[package]]
 name = "cfrgg"
 version = "0.5.6"
-source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#dc462dd771b31894617aa7759ff479e75b6e0fc0"
+source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#1fcd3c2901fc5a7a6c3be31419240cf0fd42f257"
 dependencies = [
  "cevt 0.1.0 (git+https://git.corbet.ch/corbet-infra/chqe.git?rev=0a780eced278a4ddbe36b9576d6fb90b0a761662)",
  "cfrgf",
@@ -447,7 +447,7 @@ dependencies = [
 [[package]]
 name = "cghb"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#2dc78979d5cb700c74f97b1130321ab175467c60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dde17c3e643733527af9ba64af860b0eedf075c7"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -461,7 +461,7 @@ dependencies = [
 [[package]]
 name = "cglb"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#2dc78979d5cb700c74f97b1130321ab175467c60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dde17c3e643733527af9ba64af860b0eedf075c7"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -496,7 +496,7 @@ dependencies = [
 [[package]]
 name = "cidf"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#2dc78979d5cb700c74f97b1130321ab175467c60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dde17c3e643733527af9ba64af860b0eedf075c7"
 dependencies = [
  "getrandom 0.4.4",
  "rustls",
@@ -679,7 +679,7 @@ dependencies = [
 [[package]]
 name = "cqlt"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#913d5b8fb0bf5413b6fe7e55c8ce005c2a18f2a5"
+source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#cba9c8e895e459c3da13fd02a9e8cfacf2e41a32"
 dependencies = [
  "serde",
  "serde_json",
