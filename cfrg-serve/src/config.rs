@@ -178,27 +178,27 @@ impl Config {
 
 /// The credentials, by key name. One HMAC key per forge: a key that leaks from one provider signs nothing for another.
 #[derive(Debug, Clone, Default)]
-pub struct Credentials(BTreeMap<String, cidk::leaf::Secret>);
+pub struct Credentials(BTreeMap<String, cfrgl::leaf::Secret>);
 
 /// (file name, key): the HMAC keys keep their names; the provider files are the names of `docs/relay.md`.
 pub const CREDENTIAL_KEYS: [(&str, &str); 9] = [
-    (cidk::leaf::names::HMAC_FORGEJO, "hmac_forgejo"),
-    (cidk::leaf::names::HMAC_GITHUB, "hmac_github"),
-    (cidk::leaf::names::HMAC_GITLAB, "hmac_gitlab"),
-    (cidk::leaf::names::FORGEJO_TOKEN, "forge_token"),
-    (cidk::leaf::names::GITLAB_TOKEN, "gitlab_token"),
-    (cidk::leaf::names::GITHUB_TOKEN, "github_token"),
-    (cidk::leaf::names::GITHUB_APP_ID, "github_app_id"),
-    (cidk::leaf::names::GITHUB_APP_KEY, "github_app_key"),
-    (cidk::leaf::names::WIKI_FORGEJO_TOKEN, "wiki_forgejo_token"),
+    (cfrgl::leaf::names::HMAC_FORGEJO, "hmac_forgejo"),
+    (cfrgl::leaf::names::HMAC_GITHUB, "hmac_github"),
+    (cfrgl::leaf::names::HMAC_GITLAB, "hmac_gitlab"),
+    (cfrgl::leaf::names::FORGEJO_TOKEN, "forge_token"),
+    (cfrgl::leaf::names::GITLAB_TOKEN, "gitlab_token"),
+    (cfrgl::leaf::names::GITHUB_TOKEN, "github_token"),
+    (cfrgl::leaf::names::GITHUB_APP_ID, "github_app_id"),
+    (cfrgl::leaf::names::GITHUB_APP_KEY, "github_app_key"),
+    (cfrgl::leaf::names::WIKI_FORGEJO_TOKEN, "wiki_forgejo_token"),
 ];
 
 impl Credentials {
     pub fn load(directory: &Path) -> Self {
-        let dir = cidk::leaf::Directory::in_dir(directory);
+        let dir = cfrgl::leaf::Directory::in_dir(directory);
         let mut map = BTreeMap::new();
         for (file, key) in CREDENTIAL_KEYS {
-            if let Ok(secret) = dir.read(file, cidk::leaf::Mode::Trim) {
+            if let Ok(secret) = dir.read(file, cfrgl::leaf::Mode::Trim) {
                 map.insert(key.to_owned(), secret);
             }
         }
@@ -217,13 +217,13 @@ impl Credentials {
         Self(
             pairs
                 .iter()
-                .map(|(k, v)| ((*k).to_owned(), cidk::leaf::Secret::new(*v)))
+                .map(|(k, v)| ((*k).to_owned(), cfrgl::leaf::Secret::new(*v)))
                 .collect(),
         )
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.0.get(key).map(cidk::leaf::Secret::expose)
+        self.0.get(key).map(cfrgl::leaf::Secret::expose)
     }
 
     pub fn names(&self) -> Vec<&str> {
@@ -243,14 +243,14 @@ mod tests {
     fn load_trims_and_maps_all_keys_skipping_empty_whitespace_missing() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        write(d, cidk::leaf::names::HMAC_FORGEJO, "  fj-secret\n");
-        write(d, cidk::leaf::names::HMAC_GITHUB, "\tgh-secret \n\n");
-        write(d, cidk::leaf::names::HMAC_GITLAB, "gl-secret");
-        write(d, cidk::leaf::names::FORGEJO_TOKEN, " ft\n");
-        write(d, cidk::leaf::names::GITLAB_TOKEN, "gt ");
-        write(d, cidk::leaf::names::GITHUB_TOKEN, "  ghtok\n");
-        write(d, cidk::leaf::names::GITHUB_APP_ID, "");
-        write(d, cidk::leaf::names::GITHUB_APP_KEY, "   \n\t ");
+        write(d, cfrgl::leaf::names::HMAC_FORGEJO, "  fj-secret\n");
+        write(d, cfrgl::leaf::names::HMAC_GITHUB, "\tgh-secret \n\n");
+        write(d, cfrgl::leaf::names::HMAC_GITLAB, "gl-secret");
+        write(d, cfrgl::leaf::names::FORGEJO_TOKEN, " ft\n");
+        write(d, cfrgl::leaf::names::GITLAB_TOKEN, "gt ");
+        write(d, cfrgl::leaf::names::GITHUB_TOKEN, "  ghtok\n");
+        write(d, cfrgl::leaf::names::GITHUB_APP_ID, "");
+        write(d, cfrgl::leaf::names::GITHUB_APP_KEY, "   \n\t ");
         // WIKI_FORGEJO_TOKEN intentionally missing.
         let creds = Credentials::load(d);
         assert_eq!(creds.get("hmac_forgejo"), Some("fj-secret"));
@@ -273,20 +273,20 @@ mod tests {
                 "hmac_gitlab"
             ]
         );
-        // Verify all 9 CREDENTIAL_KEYS file names are the cidk::leaf::names values expected.
+        // Verify all 9 CREDENTIAL_KEYS file names are the cfrgl::leaf::names values expected.
         let files: Vec<&str> = CREDENTIAL_KEYS.iter().map(|(f, _)| *f).collect();
         assert_eq!(
             files,
             vec![
-                cidk::leaf::names::HMAC_FORGEJO,
-                cidk::leaf::names::HMAC_GITHUB,
-                cidk::leaf::names::HMAC_GITLAB,
-                cidk::leaf::names::FORGEJO_TOKEN,
-                cidk::leaf::names::GITLAB_TOKEN,
-                cidk::leaf::names::GITHUB_TOKEN,
-                cidk::leaf::names::GITHUB_APP_ID,
-                cidk::leaf::names::GITHUB_APP_KEY,
-                cidk::leaf::names::WIKI_FORGEJO_TOKEN,
+                cfrgl::leaf::names::HMAC_FORGEJO,
+                cfrgl::leaf::names::HMAC_GITHUB,
+                cfrgl::leaf::names::HMAC_GITLAB,
+                cfrgl::leaf::names::FORGEJO_TOKEN,
+                cfrgl::leaf::names::GITLAB_TOKEN,
+                cfrgl::leaf::names::GITHUB_TOKEN,
+                cfrgl::leaf::names::GITHUB_APP_ID,
+                cfrgl::leaf::names::GITHUB_APP_KEY,
+                cfrgl::leaf::names::WIKI_FORGEJO_TOKEN,
             ]
         );
     }
@@ -295,9 +295,9 @@ mod tests {
     fn merge_preserves_present_keys_and_adds_missing() {
         let d1 = tempfile::tempdir().unwrap();
         let d2 = tempfile::tempdir().unwrap();
-        write(d1.path(), cidk::leaf::names::HMAC_FORGEJO, "first-fj");
-        write(d2.path(), cidk::leaf::names::HMAC_FORGEJO, "second-fj");
-        write(d2.path(), cidk::leaf::names::HMAC_GITHUB, "second-gh");
+        write(d1.path(), cfrgl::leaf::names::HMAC_FORGEJO, "first-fj");
+        write(d2.path(), cfrgl::leaf::names::HMAC_FORGEJO, "second-fj");
+        write(d2.path(), cfrgl::leaf::names::HMAC_GITHUB, "second-gh");
         let merged = Credentials::load(d1.path()).merge(d2.path());
         assert_eq!(merged.get("hmac_forgejo"), Some("first-fj"));
         assert_eq!(merged.get("hmac_github"), Some("second-gh"));
@@ -308,12 +308,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(
             dir.path(),
-            cidk::leaf::names::HMAC_FORGEJO,
+            cfrgl::leaf::names::HMAC_FORGEJO,
             "fj-secret-value",
         );
         write(
             dir.path(),
-            cidk::leaf::names::GITHUB_TOKEN,
+            cfrgl::leaf::names::GITHUB_TOKEN,
             "gh-token-value",
         );
         let creds = Credentials::load(dir.path());

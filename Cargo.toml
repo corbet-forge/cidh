@@ -17,7 +17,6 @@ cfrgi = { git = "https://git.corbet.ch/corbet-forge/cidi", branch = "main" }
 cfrg-relay = { git = "https://git.corbet.ch/corbet-forge/cidi", branch = "main" }
 cfrgp = { git = "https://git.corbet.ch/corbet-forge/cidp", branch = "main" }
 cfrgv = { git = "https://git.corbet.ch/corbet-forge/cidv", branch = "main" }
-cidk = { git = "https://git.corbet.ch/corbet-forge/cidk", branch = "main", default-features = false }
 cidf = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cfgj = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }
 cghb = { git = "https://git.corbet.ch/corbet-forge/cidf", branch = "main" }

@@ -327,7 +327,6 @@ dependencies = [
  "cfrgv",
  "cghb",
  "cidf",
- "cidk",
  "hex",
  "hmac 0.13.0",
  "http",

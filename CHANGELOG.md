@@ -34,7 +34,7 @@ All notable changes are recorded here. The format follows
   it, no token, or the catalog, a declaration or the tag could not be read).
 - `relay`: the Flux confirmation and the wake re-send run on `cevt`'s retry loop and policy (`WAKE_CONFIRM_*`, off by
   default); the exhausted line also names attempts and elapsed time.
-- `cfrg-serve`: the credential directory is read through `cidk::leaf`; `Debug` output redacts the values.
+- `cfrg-serve`: the credential directory is read through `cfrgl::leaf`; `Debug` output redacts the values.
 - `cidh-downsync lockrefresh` and `lock-refresh` also find a dependent whose `Cargo.lock` names the git source
   without `.git`.
 - `sha2` 0.11 and `hmac` 0.13.
