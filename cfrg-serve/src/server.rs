@@ -108,10 +108,13 @@ pub struct Bridge {
     replay: Replay,
     relay: Option<Arc<dyn Relay>>,
     release_tx: mpsc::Sender<(String, String)>,
+    /// Intents that waited (the journal at start, a provider's named time): behind every hint. Bounded by the journal.
+    resume_tx: mpsc::UnboundedSender<(String, String)>,
     dispatch_tx: mpsc::Sender<DispatchJob>,
     wiki_tx: mpsc::Sender<String>,
     wiki_pending: Mutex<HashSet<String>>,
-    pending: Mutex<HashSet<(String, String)>>,
+    /// The releases waiting; `true`: in the hints' line.
+    pending: Mutex<HashMap<(String, String), bool>>,
     journal: std::sync::OnceLock<Arc<dyn crate::journal::Journal>>,
     last: Mutex<HashMap<(String, String), i32>>,
     pub(crate) hooks: crate::hooks::Queue,
@@ -120,6 +123,7 @@ pub struct Bridge {
 /// The receiving halves, handed to [`Bridge::run_workers`].
 pub struct Workers {
     release_rx: mpsc::Receiver<(String, String)>,
+    resume_rx: mpsc::UnboundedReceiver<(String, String)>,
     dispatch_rx: mpsc::Receiver<DispatchJob>,
     wiki_rx: mpsc::Receiver<String>,
     hook_rx: mpsc::Receiver<crate::hooks::Job>,
@@ -160,6 +164,7 @@ impl Bridge {
         };
         let ctx = Arc::new(Ctx::new(cfg, creds)?);
         let (release_tx, release_rx) = mpsc::channel(64);
+        let (resume_tx, resume_rx) = mpsc::unbounded_channel();
         let (dispatch_tx, dispatch_rx) = mpsc::channel(256);
         let (wiki_tx, wiki_rx) = mpsc::channel(64);
         let mut wiki_pending = HashSet::new();
@@ -198,10 +203,11 @@ impl Bridge {
             replay,
             relay,
             release_tx,
+            resume_tx,
             dispatch_tx,
             wiki_tx,
             wiki_pending: Mutex::new(wiki_pending),
-            pending: Mutex::new(HashSet::new()),
+            pending: Mutex::new(HashMap::new()),
             journal: std::sync::OnceLock::new(),
             last: Mutex::new(HashMap::new()),
             hooks,
@@ -210,6 +216,7 @@ impl Bridge {
             bridge,
             Workers {
                 release_rx,
+                resume_rx,
                 dispatch_rx,
                 wiki_rx,
                 hook_rx,
@@ -237,6 +244,7 @@ impl Bridge {
     pub fn run_workers(self: &Arc<Self>, workers: Workers) {
         let Workers {
             mut release_rx,
+            mut resume_rx,
             mut dispatch_rx,
             mut wiki_rx,
             hook_rx,
@@ -251,13 +259,24 @@ impl Bridge {
         crate::hooks::queue_start(self);
         let bridge = Arc::clone(self);
         tokio::spawn(async move {
-            while let Some((repo, tag)) = release_rx.recv().await {
+            loop {
+                let (repo, tag) = tokio::select! {
+                    biased;
+                    Some(hint) = release_rx.recv() => hint,
+                    Some(waited) = resume_rx.recv() => waited,
+                    else => break,
+                };
                 // A hint that arrives while this runs queues one more pass, which is a no-op when nothing changed.
-                bridge
+                // Not waiting any more: a hint took it forward and it has run.
+                if bridge
                     .pending
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .remove(&(repo.clone(), tag.clone()));
+                    .remove(&(repo.clone(), tag.clone()))
+                    .is_none()
+                {
+                    continue;
+                }
                 let exit = release::sync(&bridge.ctx, &repo, &tag, false).await.exit;
                 if exit == 0 {
                     if let Err(why) = bridge.journal_do(&repo, &tag, false).await {
@@ -399,7 +418,7 @@ impl Bridge {
         };
         let mut queued = 0;
         for (repo, tag) in open {
-            if self.enqueue_release(&repo, &tag) == "queued" {
+            if self.enqueue_release(&repo, &tag, false) == "queued" {
                 queued += 1;
             }
         }
@@ -409,21 +428,23 @@ impl Bridge {
         queued
     }
 
-    fn enqueue_release(&self, repo: &str, tag: &str) -> &'static str {
+    /// `hint`: somebody said so now; otherwise the intent has waited and stands behind every hint.
+    fn enqueue_release(&self, repo: &str, tag: &str, hint: bool) -> &'static str {
         let key = (repo.to_owned(), tag.to_owned());
-        {
-            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            if !pending.insert(key.clone()) {
-                return "duplicate";
-            }
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.get(&key).is_some_and(|in_front| *in_front || !hint) {
+            return "duplicate";
         }
-        if self.release_tx.try_send(key.clone()).is_err() {
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&key);
+        let sent = if hint {
+            self.release_tx.try_send(key.clone()).is_ok()
+        } else {
+            self.resume_tx.send(key.clone()).is_ok()
+        };
+        if !sent {
             return "busy";
         }
+        // a hint for a waiting intent takes it forward; its place behind is skipped
+        pending.insert(key, hint);
         "queued"
     }
 }
@@ -564,7 +585,7 @@ pub async fn handle(bridge: Arc<Bridge>, listener: Arc<str>, request: Request<In
                 release_key(&replay_key);
                 return reply(503, "release journal unavailable");
             }
-            let state = bridge.enqueue_release(&repo, &tag);
+            let state = bridge.enqueue_release(&repo, &tag, true);
             log(
                 "accepted",
                 json!({"listener": &*listener, "kind": "release", "repo": repo, "tag": tag, "state": state}),

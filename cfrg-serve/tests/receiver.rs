@@ -1147,3 +1147,36 @@ async fn a_wiki_hint_that_found_the_line_full_at_the_start_is_not_taken_for_queu
     let event = json!({"action": "edited", "repository": {"id": 65}});
     assert_eq!(forgejo_event(&rig, "wiki", &event).await.0, 503);
 }
+
+#[tokio::test]
+async fn a_hint_goes_before_the_intents_of_the_journal() {
+    let mut rig = journaled_rig("/absent/unused", "off").await;
+    let journal = Arc::new(MemJournal::default());
+    journal.open(&rig.w.repo, "v9.9.9").unwrap();
+    rig.bridge.attach_journal(journal);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let body = json!({"repository": rig.w.repo, "tag": rig.w.tag})
+        .to_string()
+        .into_bytes();
+    let sig = [("x-forgejo-signature", forgejo_sig("s3cret", &body))];
+    assert_eq!(
+        rig.post(&rig.internal, "/hooks/sync", &sig, &body).await.0,
+        202
+    );
+    rig.bridge.run_workers(rig._workers.take().unwrap());
+    let tags = |rig: &Rig| {
+        let requests = rig.w.forge.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter(|r| r.path.contains("/releases/tags/"))
+            .map(|r| r.path.rsplit('/').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..200 {
+        if tags(&rig).contains(&"v9.9.9".to_owned()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(tags(&rig)[0], rig.w.tag);
+}
