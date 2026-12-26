@@ -28,7 +28,12 @@ use cfrgp::contributed::Contributed;
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Mutex,
+    time::SystemTime,
+};
 
 pub const SUM_FILES: [&str; 6] = [
     "SHA256SUMS",
@@ -96,14 +101,14 @@ pub fn valid_repo(repo: &str) -> bool {
 pub enum Stop {
     /// The primary release does not satisfy its own checksum contract: nothing is written anywhere.
     Contract(String),
-    RateLimited(String),
+    RateLimited(String, Option<SystemTime>),
     Io(String),
 }
 
 impl From<ApiError> for Stop {
     fn from(error: ApiError) -> Self {
         match error {
-            ApiError::RateLimited(m) => Self::RateLimited(m),
+            ApiError::RateLimited(m, until) => Self::RateLimited(m, until),
             ApiError::Io(m) => Self::Io(m),
         }
     }
@@ -141,6 +146,9 @@ pub struct Outcome {
     pub copies: BTreeMap<String, CopyResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// A copy was not asked because its provider had named a time to wait until: this is that time.
+    #[serde(skip)]
+    pub wait: Option<SystemTime>,
 }
 
 /// What a sync needs: configuration, credentials, the contributed index and the two HTTP clients.
@@ -152,6 +160,8 @@ pub struct Ctx {
     pub forge_client: Client,
     /// The public roots: the providers.
     pub public_client: Client,
+    /// Per provider, the time its last rate-limit answer named: nothing is asked of it before.
+    limited: Mutex<HashMap<&'static str, SystemTime>>,
 }
 
 impl Ctx {
@@ -176,6 +186,7 @@ impl Ctx {
             contributed,
             forge_client,
             public_client,
+            limited: Mutex::default(),
         })
     }
 
@@ -184,6 +195,9 @@ impl Ctx {
         self.cfg.forge_hosts.first().map_or("", String::as_str)
     }
 }
+
+const GITHUB: &str = "github";
+const GITLAB: &str = "gitlab";
 
 pub async fn sync(ctx: &Ctx, repo: &str, tag: &str, dry: bool) -> Outcome {
     sync_for(ctx, repo, tag, dry, None).await
@@ -197,6 +211,7 @@ pub async fn sync_for(ctx: &Ctx, repo: &str, tag: &str, dry: bool, only: Option<
         exit: 0,
         copies: BTreeMap::new(),
         detail: None,
+        wait: None,
     };
     if !valid_repo(repo) || !valid_tag(tag) {
         out.exit = 1;
@@ -237,7 +252,7 @@ pub async fn sync_for(ctx: &Ctx, repo: &str, tag: &str, dry: bool, only: Option<
             ));
             return out;
         }
-        Err(Stop::RateLimited(m) | Stop::Io(m)) => {
+        Err(Stop::RateLimited(m, _) | Stop::Io(m)) => {
             out.exit = 1;
             out.detail = Some(format!("the primary could not be read: {m}"));
             return out;
@@ -250,7 +265,7 @@ pub async fn sync_for(ctx: &Ctx, repo: &str, tag: &str, dry: bool, only: Option<
             "git and tags only (R45: no download area on the free plan)",
         ),
     );
-    for name in ["github", "gitlab"]
+    for name in [GITHUB, GITLAB]
         .into_iter()
         .filter(|n| only.is_none_or(|o| o == *n))
     {
@@ -260,8 +275,21 @@ pub async fn sync_for(ctx: &Ctx, repo: &str, tag: &str, dry: bool, only: Option<
         } else {
             gitlab_host(&ctx.cfg)
         };
+        let asked = ctx
+            .limited
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .copied()
+            .filter(|until| *until > SystemTime::now());
         let copy = if let Err(error) = ctx.contributed.refuse("release upload", &host, &copy_path) {
             result("refused", error.to_string())
+        } else if let Some(until) = asked {
+            out.wait = out.wait.max(Some(until));
+            result(
+                "rate_limited",
+                "not asked: the provider named a time to wait until, which is not reached",
+            )
         } else {
             let run = if name == "github" {
                 github::sync(ctx, &mut primary, dry).await
@@ -270,10 +298,18 @@ pub async fn sync_for(ctx: &Ctx, repo: &str, tag: &str, dry: bool, only: Option<
             };
             match run {
                 Ok(copy) => copy,
-                Err(Stop::RateLimited(m)) => result(
-                    "rate_limited",
-                    format!("{m}; stopped, the next hint completes it"),
-                ),
+                Err(Stop::RateLimited(m, until)) => {
+                    if let Some(until) = until {
+                        ctx.limited
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(name, until);
+                    }
+                    result(
+                        "rate_limited",
+                        format!("{m}; stopped, the next hint completes it"),
+                    )
+                }
                 Err(Stop::Contract(m) | Stop::Io(m)) => result("failed", m),
             }
         };

@@ -204,6 +204,8 @@ pub struct State {
     pub internal: Value,
     pub g_private: Value,
     pub l_visibility: Value,
+    /// Seconds: GitLab answers everything 429 with this `Retry-After`.
+    pub l_wait: Option<u64>,
 }
 
 pub fn make_files() -> BTreeMap<String, Vec<u8>> {
@@ -288,6 +290,7 @@ impl World {
             internal: json!(false),
             g_private: json!(false),
             l_visibility: json!("public"),
+            l_wait: None,
         };
         setup(&mut st);
         let st = Arc::new(Mutex::new(st));
@@ -521,6 +524,11 @@ fn gitlab(st: &Arc<Mutex<State>>, r: &Req) -> Resp {
     let m = r.method.as_str();
     let p = r.path.as_str();
     let tag = st.tag.clone();
+    if let Some(seconds) = st.l_wait {
+        let mut answer = json_resp(429, json!({"message": "Too Many Requests"}));
+        answer.headers = vec![("Retry-After".into(), seconds.to_string())];
+        return answer;
+    }
     if m == "GET" && p == "/api/v4/projects/example-fsl%2Fccvl"
         || p == "/api/v4/projects/example-fsl/ccvl"
     {

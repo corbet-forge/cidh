@@ -1134,18 +1134,41 @@ async fn a_dispatch_that_cannot_be_written_down_is_not_accepted() {
     assert_eq!(forgejo_event(&rig, "wiki", &wiki).await.0, 503);
 }
 
+fn asked(fake: &Fake) -> usize {
+    fake.requests.lock().unwrap().len()
+}
+
 #[tokio::test]
-async fn a_wiki_hint_that_found_the_line_full_at_the_start_is_not_taken_for_queued() {
-    let dir = tempfile::tempdir().unwrap();
-    let journal = dir.path().join("journal.json");
-    // one more than the line holds
-    let entries: Vec<Value> = (1..=65)
-        .map(|id| json!({"command": "wiki", "key": id.to_string(), "args": [id.to_string()]}))
-        .collect();
-    std::fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
-    let rig = journaled_rig(journal.to_str().unwrap(), "off").await;
-    let event = json!({"action": "edited", "repository": {"id": 65}});
-    assert_eq!(forgejo_event(&rig, "wiki", &event).await.0, 503);
+async fn a_provider_that_names_a_time_is_not_asked_again_before_it_and_the_intent_runs_then() {
+    let rig = Rig::new().await;
+    rig.w.st.lock().unwrap().l_wait = Some(2);
+    let body = release_event(&rig.w);
+    let sig = [("x-forgejo-signature", forgejo_sig("s3cret", &body))];
+    assert_eq!(
+        rig.post(&rig.internal, "/hooks/release", &sig, &body)
+            .await
+            .0,
+        202
+    );
+    assert_eq!(rig.wait_done().await, 75);
+    let after_the_429 = asked(&rig.w.gl);
+    assert_eq!(after_the_429, 1);
+    // the journal at a start: the same target, so nothing is asked of it now
+    let journal = Arc::new(MemJournal::default());
+    journal.open(&rig.w.repo, &rig.w.tag).unwrap();
+    rig.w.st.lock().unwrap().l_wait = None;
+    rig.bridge.attach_journal(journal.clone());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(asked(&rig.w.gl), after_the_429);
+    // at the named time it runs by itself
+    for _ in 0..200 {
+        if journal.open_intents().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(journal.open_intents().unwrap().is_empty());
+    assert!(asked(&rig.w.gl) > after_the_429);
 }
 
 #[tokio::test]
@@ -1179,4 +1202,18 @@ async fn a_hint_goes_before_the_intents_of_the_journal() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert_eq!(tags(&rig)[0], rig.w.tag);
+}
+
+#[tokio::test]
+async fn a_wiki_hint_that_found_the_line_full_at_the_start_is_not_taken_for_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("journal.json");
+    // one more than the line holds
+    let entries: Vec<Value> = (1..=65)
+        .map(|id| json!({"command": "wiki", "key": id.to_string(), "args": [id.to_string()]}))
+        .collect();
+    std::fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let rig = journaled_rig(journal.to_str().unwrap(), "off").await;
+    let event = json!({"action": "edited", "repository": {"id": 65}});
+    assert_eq!(forgejo_event(&rig, "wiki", &event).await.0, 503);
 }

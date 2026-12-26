@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 
@@ -20,14 +20,15 @@ const MAX_REDIRECTS: usize = 5;
 
 #[derive(Debug)]
 pub enum ApiError {
-    RateLimited(String),
+    /// The message, and until when the target said to wait (`Retry-After`, else its rate limit's reset), if it said.
+    RateLimited(String, Option<SystemTime>),
     Io(String),
 }
 
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::RateLimited(m) | Self::Io(m) => f.write_str(m),
+            Self::RateLimited(m, _) | Self::Io(m) => f.write_str(m),
         }
     }
 }
@@ -36,6 +37,17 @@ impl std::error::Error for ApiError {}
 
 fn io(error: impl std::fmt::Display) -> ApiError {
     ApiError::Io(error.to_string())
+}
+
+/// Until when a rate-limit answer says to wait. `Retry-After` is in seconds; `RateLimit-Reset` (GitLab) and
+/// `X-RateLimit-Reset` (GitHub) are Unix times. Nothing named: `None`.
+fn asked_wait(headers: &reqwest::header::HeaderMap, now: SystemTime) -> Option<SystemTime> {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
+    if let Some(seconds) = number("retry-after") {
+        return now.checked_add(Duration::from_secs(seconds));
+    }
+    let at = number("ratelimit-reset").or_else(|| number("x-ratelimit-reset"))?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(at))
 }
 
 pub struct Pacer {
@@ -207,7 +219,10 @@ impl Api {
                         .to_lowercase()
                         .contains("rate limit")))
         {
-            return Err(ApiError::RateLimited(format!("{label} -> {status}")));
+            return Err(ApiError::RateLimited(
+                format!("{label} -> {status}"),
+                asked_wait(&headers, SystemTime::now()),
+            ));
         }
         Ok(Response {
             status,

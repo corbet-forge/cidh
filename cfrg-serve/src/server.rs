@@ -277,7 +277,17 @@ impl Bridge {
                 {
                     continue;
                 }
-                let exit = release::sync(&bridge.ctx, &repo, &tag, false).await.exit;
+                let outcome = release::sync(&bridge.ctx, &repo, &tag, false).await;
+                let exit = outcome.exit;
+                if let Some(until) = outcome.wait {
+                    // not asked, so still its one attempt: queued again at the time the provider named
+                    let (bridge, repo, tag) = (Arc::clone(&bridge), repo.clone(), tag.clone());
+                    tokio::spawn(async move {
+                        let left = until.duration_since(SystemTime::now()).unwrap_or_default();
+                        tokio::time::sleep(left).await;
+                        bridge.enqueue_release(&repo, &tag, false);
+                    });
+                }
                 if exit == 0 {
                     if let Err(why) = bridge.journal_do(&repo, &tag, false).await {
                         log(

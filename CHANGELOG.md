@@ -6,6 +6,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `cfrg-serve` release upload: after a provider answers with a rate limit and names a time (`Retry-After`, or the reset of
+  its limit), it is not asked again before that time; an intent skipped for it runs then.
+- `cfrg-serve`: a release somebody asks for goes before the intents resumed at a start.
+
+### Fixed
+- `cfrg-serve`: relay and wiki entries of `hook_journal` stay while nothing serves them; a wiki hint that found the line full
+  is no longer taken for queued; a key without an exit code keeps one entry.
+
 ## [0.5.7]
 
 ### Added
