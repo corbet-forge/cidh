@@ -5,6 +5,10 @@
 //!   name) made by the sender the policy names (`julian-corbet`): a packaging-only release has no promotion and so no `release`
 //!   event; the tag is the event. The command gets `OWNER/REPO aur/<pkgver>-<pkgrel>` (the prefix `refs/tags/` is removed).
 //!
+//! A hand-off that a restart cut off runs a second time (`hook_journal`), which publishes nothing twice: the release host's
+//! publish step skips a version the registry already has (`release-publish.sh`, "exists already: skipped"), and the downstream
+//! dispatch names the same exact commit again, as `catch-up` does.
+//!
 //! What the command does with it is configuration (`hook_commands.handoff`): the code release also goes to the downstream
 //! dispatch, both kinds go to the host that holds the registry keys. A packaging tag never reaches the downstream dispatch.
 use super::{event, valid_repo, Job};
