@@ -7,6 +7,7 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Changed
+- `cfrg-serve`: the gate and the downstream dispatch hooks have a worker each; a long copy no longer holds them.
 - `cfrg-serve` release upload: after a provider answers with a rate limit and names a time (`Retry-After`, or the reset of
   its limit), it is not asked again before that time; an intent skipped for it runs then.
 - `cfrg-serve`: a release somebody asks for goes before the intents resumed at a start.

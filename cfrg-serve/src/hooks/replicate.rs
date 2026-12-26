@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn pushes_to_several_repositories_queue_one_job_each_and_a_repeat_is_a_duplicate() {
-        let (queue, _slow, _fast, mut jobs, _place) = super::super::Queue::new();
+        let (queue, _slow, _fast, mut jobs, _place, _gate, _downsync) = super::super::Queue::new();
         let states: Vec<_> = ["o/a", "o/b", "o/a"]
             .iter()
             .map(|r| queue.enqueue(push(r).unwrap()))
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn a_filtered_push_queues_nothing_and_a_listed_one_is_one_job() {
         let (_dir, path) = listed(r#"["o/a"]"#);
-        let (queue, _slow, _fast, mut jobs, _place) = super::super::Queue::new();
+        let (queue, _slow, _fast, mut jobs, _place, _gate, _downsync) = super::super::Queue::new();
         for r in ["o/a", "o/b", "o/a", "o/c"] {
             let job = push(r).unwrap();
             if decide(Some(&path), &job.key) != Verdict::Filtered {

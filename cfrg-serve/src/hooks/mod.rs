@@ -4,7 +4,7 @@
 //! the arguments to append). The command itself is configuration (`hook_commands`, argv by key), so the service stays
 //! free of provider code. Jobs run one at a time in a worker; the release hand-off has a worker of its own, so a minutes-long
 //! copy or gate backlog never holds a published release back (or loses it with the pod), and so has `place`, which talks to
-//! every copy service and must not hold the git copy of the next push back. A job already queued for the same
+//! every copy service and must not hold the git copy of the next push back. The gate and the downstream dispatch have one each. A job already queued for the same
 //! key is dropped as a duplicate. One attempt per event (R30): nothing is retried; the next event, or the daily drift run, repairs a failure.
 //! With `hook_journal` a restart is no lost attempt: a job that had not ended is queued again at start. A job ends when its
 //! command returns an exit code, good or bad; a command killed by a signal has not ended. The relay dispatches and the wiki
@@ -110,6 +110,14 @@ const FAST: &[&str] = &["handoff"];
 const JOBS: &[&str] = &["ciswitch", "rebasered", "replicate", "store", "storel"];
 /// The placement of a new repository, a worker of its own: it takes minutes (other services' pace), a copy takes seconds.
 const PLACE: &[&str] = &["place"];
+/// The gate and the downstream dispatch: each a worker of its own, so a long copy holds neither. The gate is the one hook
+/// command of the former shared line that writes to GitHub (the copy goes to our own git copy, the dispatch to our forge), and
+/// it still runs one at a time at its own pace.
+const GATE: &[&str] = &["gate"];
+const DOWNSYNC: &[&str] = &["downsync"];
+
+/// The receiving end of one worker.
+type Rx = mpsc::Receiver<Job>;
 
 /// The queue: a bounded channel per worker plus the set of keys waiting in them.
 pub struct Queue {
@@ -117,6 +125,8 @@ pub struct Queue {
     fast_tx: mpsc::Sender<Job>,
     jobs_tx: mpsc::Sender<Job>,
     place_tx: mpsc::Sender<Job>,
+    gate_tx: mpsc::Sender<Job>,
+    downsync_tx: mpsc::Sender<Job>,
     pending: Mutex<HashSet<String>>,
     /// The accepted jobs that have not ended, as in the file; `None` without `hook_journal`.
     journal: Mutex<Option<(PathBuf, Vec<Kept>)>>,
@@ -150,24 +160,23 @@ fn save(path: &Path, jobs: &[Kept]) -> std::io::Result<()> {
 }
 
 impl Queue {
-    /// The queue and its four receivers: the slow worker's, the fast worker's, the jobs worker's, the placement worker's.
-    pub fn new() -> (
-        Self,
-        mpsc::Receiver<Job>,
-        mpsc::Receiver<Job>,
-        mpsc::Receiver<Job>,
-        mpsc::Receiver<Job>,
-    ) {
+    /// The queue and its receivers: the slow worker's, the fast worker's, the jobs worker's, the placement worker's, the
+    /// gate's and the downstream dispatch's.
+    pub fn new() -> (Self, Rx, Rx, Rx, Rx, Rx, Rx) {
         let (tx, rx) = mpsc::channel(256);
         let (fast_tx, fast_rx) = mpsc::channel(256);
         let (jobs_tx, jobs_rx) = mpsc::channel(256);
         let (place_tx, place_rx) = mpsc::channel(256);
+        let (gate_tx, gate_rx) = mpsc::channel(256);
+        let (downsync_tx, downsync_rx) = mpsc::channel(256);
         (
             Self {
                 tx,
                 fast_tx,
                 jobs_tx,
                 place_tx,
+                gate_tx,
+                downsync_tx,
                 pending: Mutex::new(HashSet::new()),
                 journal: Mutex::new(None),
             },
@@ -175,6 +184,8 @@ impl Queue {
             fast_rx,
             jobs_rx,
             place_rx,
+            gate_rx,
+            downsync_rx,
         )
     }
 
@@ -327,6 +338,10 @@ impl Queue {
             &self.jobs_tx
         } else if PLACE.contains(&command) {
             &self.place_tx
+        } else if GATE.contains(&command) {
+            &self.gate_tx
+        } else if DOWNSYNC.contains(&command) {
+            &self.downsync_tx
         } else {
             &self.tx
         }
@@ -516,14 +531,14 @@ mod tests {
                 args: vec![],
             }]
         );
-        let (q, mut rx, _fast, _jobs, _place) = Queue::new();
+        let (q, mut rx, _fast, _jobs, _place, _gate, _downsync) = Queue::new();
         assert_eq!(q.enqueue(jobs[0].clone()), "queued");
         assert_eq!(rx.try_recv().unwrap().command, "copy");
     }
 
     #[test]
     fn cluster_job_commands_have_their_own_lane() {
-        let (q, mut rx, mut fast, mut jobs, _place) = Queue::new();
+        let (q, mut rx, mut fast, mut jobs, _place, _gate, _downsync) = Queue::new();
         let job = |command| Job {
             command,
             key: "all".into(),
@@ -541,7 +556,7 @@ mod tests {
 
     /// One delivery of each event to the copy and the place hook, as the forge's system webhooks send them: what each worker gets.
     fn delivered(events: &[(&str, Value)]) -> (Vec<Job>, Vec<Job>) {
-        let (q, mut rx, _fast, _jobs, mut place) = Queue::new();
+        let (q, mut rx, _fast, _jobs, mut place, _gate, _downsync) = Queue::new();
         for (name, payload) in events {
             let mut headers = HeaderMap::new();
             headers.insert("x-forgejo-event", name.parse().unwrap());
@@ -596,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_placement_never_holds_a_copy_back() {
-        let (q, mut rx, _fast, _jobs, mut place) = Queue::new();
+        let (q, mut rx, _fast, _jobs, mut place, _gate, _downsync) = Queue::new();
         for command in ["place", "copy"] {
             let job = Job {
                 command,
@@ -625,7 +640,7 @@ mod tests {
 
     #[test]
     fn queue_drops_a_duplicate_until_taken() {
-        let (q, mut rx, _fast, _jobs, _place) = Queue::new();
+        let (q, mut rx, _fast, _jobs, _place, _gate, _downsync) = Queue::new();
         let job = || Job {
             command: "copy",
             key: "a/b".into(),
@@ -640,15 +655,15 @@ mod tests {
 
     #[test]
     fn handoff_has_its_own_lane() {
-        let (q, mut rx, mut fast, _jobs, _place) = Queue::new();
+        let (q, mut rx, mut fast, _jobs, _place, _gate, _downsync) = Queue::new();
         let job = |command| Job {
             command,
             key: "a/b".into(),
             args: vec![],
         };
-        assert_eq!(q.enqueue(job("gate")), "queued");
+        assert_eq!(q.enqueue(job("copy")), "queued");
         assert_eq!(q.enqueue(job("handoff")), "queued");
-        assert_eq!(rx.try_recv().unwrap().command, "gate");
+        assert_eq!(rx.try_recv().unwrap().command, "copy");
         assert_eq!(fast.try_recv().unwrap().command, "handoff");
         assert!(rx.try_recv().is_err());
     }
@@ -657,5 +672,67 @@ mod tests {
     fn repo_shape() {
         assert!(valid_repo("corbet-cid/cfrg"));
         assert!(!valid_repo("a/b/c") && !valid_repo("../x") && !valid_repo("a/"));
+    }
+
+    /// A long copy holds neither the gate nor the dispatch, and two lanes that end at once leave the journal whole.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn gate_and_downsync_run_beside_a_long_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let wait = |name: &str, go: &str| {
+            let script = format!(
+                "touch {}; while [ ! -e {} ]; do sleep 0.01; done",
+                at(name).display(),
+                at(go).display()
+            );
+            json!(["/bin/sh", "-c", script])
+        };
+        let cfg: crate::config::Config = serde_json::from_value(json!({
+            "forge_api": "https://forge.example.org/api/v1",
+            "forge_web": "https://forge.example.org",
+            "forge_hosts": ["forge.example.org"],
+            "github": {"api": "https://api.example.org", "uploads": "https://up.example.org", "orgs": []},
+            "gitlab": {"api": "https://gl.example.org/api/v4", "groups": []},
+            "hook_journal": at("journal.json"),
+            "hook_commands": {
+                "copy": wait("copy", "copy-go"),
+                "gate": wait("gate", "go"),
+                "downsync": wait("downsync", "go"),
+            },
+        }))
+        .unwrap();
+        let (bridge, workers) =
+            Bridge::new(cfg, crate::config::Credentials::from_pairs(&[]), None).unwrap();
+        bridge.run_workers(workers);
+        for command in ["copy", "gate", "downsync"] {
+            let job = Job {
+                command,
+                key: "o/r".into(),
+                args: vec![],
+            };
+            assert_eq!(bridge.hooks.enqueue(job), "queued");
+        }
+        let kept = || {
+            let bytes = std::fs::read(at("journal.json")).unwrap();
+            serde_json::from_slice::<Vec<Value>>(&bytes).unwrap().len()
+        };
+        let until = |what: &dyn Fn() -> bool| {
+            for _ in 0..1000 {
+                if what() {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        let all = tokio::task::block_in_place(|| {
+            until(&|| at("copy").exists() && at("gate").exists() && at("downsync").exists())
+        });
+        std::fs::write(at("go"), "").unwrap();
+        let two_left = tokio::task::block_in_place(|| until(&|| kept() == 1));
+        std::fs::write(at("copy-go"), "").unwrap();
+        assert!(all, "all three run at once");
+        assert!(two_left, "the two that ended are out of the journal");
+        assert!(tokio::task::block_in_place(|| until(&|| kept() == 0)));
     }
 }

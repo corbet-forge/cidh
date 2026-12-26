@@ -130,6 +130,8 @@ pub struct Workers {
     hook_fast_rx: mpsc::Receiver<crate::hooks::Job>,
     hook_jobs_rx: mpsc::Receiver<crate::hooks::Job>,
     hook_place_rx: mpsc::Receiver<crate::hooks::Job>,
+    hook_gate_rx: mpsc::Receiver<crate::hooks::Job>,
+    hook_downsync_rx: mpsc::Receiver<crate::hooks::Job>,
 }
 
 impl Bridge {
@@ -143,8 +145,15 @@ impl Bridge {
             Duration::from_secs(cfg.replay.ttl_seconds),
             cfg.replay.capacity,
         );
-        let (hooks, hook_rx, hook_fast_rx, hook_jobs_rx, hook_place_rx) =
-            crate::hooks::Queue::new();
+        let (
+            hooks,
+            hook_rx,
+            hook_fast_rx,
+            hook_jobs_rx,
+            hook_place_rx,
+            hook_gate_rx,
+            hook_downsync_rx,
+        ) = crate::hooks::Queue::new();
         // what a restart left open is queued before the first event can be accepted
         let served: Vec<&'static str> = [
             relay.as_ref().map(|_| crate::hooks::RELAY),
@@ -223,6 +232,8 @@ impl Bridge {
                 hook_fast_rx,
                 hook_jobs_rx,
                 hook_place_rx,
+                hook_gate_rx,
+                hook_downsync_rx,
             },
         ))
     }
@@ -251,11 +262,15 @@ impl Bridge {
             hook_fast_rx,
             hook_jobs_rx,
             hook_place_rx,
+            hook_gate_rx,
+            hook_downsync_rx,
         } = workers;
         crate::hooks::run(Arc::clone(self), hook_rx);
         crate::hooks::run(Arc::clone(self), hook_fast_rx);
         crate::hooks::run(Arc::clone(self), hook_jobs_rx);
         crate::hooks::run(Arc::clone(self), hook_place_rx);
+        crate::hooks::run(Arc::clone(self), hook_gate_rx);
+        crate::hooks::run(Arc::clone(self), hook_downsync_rx);
         crate::hooks::queue_start(self);
         let bridge = Arc::clone(self);
         tokio::spawn(async move {
