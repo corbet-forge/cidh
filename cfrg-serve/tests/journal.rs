@@ -102,3 +102,27 @@ async fn a_journal_that_cannot_be_written_answers_no_accept() {
         (503, "the event could not be written down")
     );
 }
+
+#[tokio::test]
+async fn a_failed_command_leaves_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bridge, workers) = bridge(dir.path(), "exit 7");
+    bridge.run_workers(workers);
+    assert_eq!(created(&bridge), (202, "queued"));
+    until(|| kept(dir.path()) == 0).await;
+}
+
+#[tokio::test]
+async fn a_command_killed_by_a_signal_stays_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let (bridge, workers) = bridge(
+        dir.path(),
+        &format!("echo >> {}; kill -9 $$", ran.display()),
+    );
+    bridge.run_workers(workers);
+    assert_eq!(created(&bridge), (202, "queued"));
+    until(|| ran.exists()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(kept(dir.path()), 1);
+}

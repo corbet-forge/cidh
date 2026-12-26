@@ -10,6 +10,10 @@ All notable changes are recorded here. The format follows
 - `cfrg-serve`: `hook_journal` (a file on a volume that outlives the pod): an accepted hook job is written there before the 202
   goes out and taken out when its command has ended; what a restart left is queued again at start, the same keys merged.
 
+### Changed
+- `cfrg-serve`: with `hook_journal`, a hook command killed by a signal keeps its entry and runs at the next start; only a
+  command that returned an exit code has ended.
+
 ## [0.5.7]
 
 ### Added

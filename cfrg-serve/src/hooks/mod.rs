@@ -421,19 +421,22 @@ pub fn run(bridge: Arc<Bridge>, mut rx: mpsc::Receiver<Job>) {
     tokio::spawn(async move {
         while let Some(job) = rx.recv().await {
             bridge.hooks.forget(&format!("{}/{}", job.command, job.key));
-            let exit = match bridge.ctx().cfg.hook_commands.get(job.command) {
+            // `None`: killed by a signal, or never started
+            let code = match bridge.ctx().cfg.hook_commands.get(job.command) {
                 Some(argv) if !argv.is_empty() => tokio::process::Command::new(&argv[0])
                     .args(&argv[1..])
                     .args(&job.args)
                     .status()
                     .await
                     .ok()
-                    .and_then(|s| s.code())
-                    .unwrap_or(1),
-                _ => 1,
+                    .and_then(|s| s.code()),
+                _ => Some(1),
             };
-            // one attempt per event: a failed command leaves the journal too
-            bridge.hooks.done(&job);
+            // one attempt per event: a failed command leaves the journal too, one without an exit code stays for the next start
+            if code.is_some() {
+                bridge.hooks.done(&job);
+            }
+            let exit = code.unwrap_or(1);
             log(
                 "done",
                 json!({"kind": "hook", "command": job.command, "key": job.key, "exit": exit}),
