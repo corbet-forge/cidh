@@ -7,6 +7,7 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `cfrg-serve`: a `gate` command that exits 75 (work that only a wait holds) is run once more, without a repository, after the creation gap of the configuration it names, or after the time GitHub named. Put `gate` in `start_commands` so that a restart starts it anew.
 - `cfrg-serve`: `github.gate_config` (the write gate's configuration): a release of a repository that has no GitHub copy and
   that the list does not name ends as `no_copy` instead of waiting for ever.
 

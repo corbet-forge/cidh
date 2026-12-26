@@ -128,6 +128,8 @@ pub struct Queue {
     gate_tx: mpsc::Sender<Job>,
     downsync_tx: mpsc::Sender<Job>,
     pending: Mutex<HashSet<String>>,
+    /// A follow-up of the gate is waiting.
+    following: std::sync::atomic::AtomicBool,
     /// The accepted jobs that have not ended, as in the file; `None` without `hook_journal`.
     journal: Mutex<Option<(PathBuf, Vec<Kept>)>>,
 }
@@ -178,6 +180,7 @@ impl Queue {
                 gate_tx,
                 downsync_tx,
                 pending: Mutex::new(HashSet::new()),
+                following: Default::default(),
                 journal: Mutex::new(None),
             },
             rx,
@@ -503,7 +506,52 @@ pub fn run(bridge: Arc<Bridge>, mut rx: mpsc::Receiver<Job>) {
                 "done",
                 json!({"kind": "hook", "command": job.command, "key": job.key, "exit": exit}),
             );
+            if job.command == "gate" && exit == gate::RUN_AGAIN {
+                follow_up(&bridge);
+            }
         }
+    });
+}
+
+/// Queues ONE further run of the gate, without a repository, when its wait is over. The wait is a task of its own: the
+/// worker goes on with the pushes that arrive meanwhile, and their runs ask again if work is left.
+fn follow_up(bridge: &Arc<Bridge>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let Some(seconds) = bridge
+        .ctx()
+        .cfg
+        .hook_commands
+        .get("gate")
+        .and_then(|argv| gate::wait(argv, now))
+    else {
+        log(
+            "refused",
+            json!({"kind": "follow-up", "command": "gate", "reason": "no gate configuration to read the wait from"}),
+        );
+        return;
+    };
+    if bridge.hooks.following.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    log(
+        "waiting",
+        json!({"kind": "follow-up", "command": "gate", "seconds": seconds}),
+    );
+    let bridge = Arc::clone(bridge);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+        bridge.hooks.following.store(false, Ordering::SeqCst);
+        let state = bridge.hooks.enqueue(Job {
+            command: "gate",
+            key: "follow-up".into(),
+            args: vec![],
+        });
+        log(
+            "accepted",
+            json!({"kind": "follow-up", "command": "gate", "key": "follow-up", "state": state}),
+        );
     });
 }
 
@@ -734,5 +782,55 @@ mod tests {
         assert!(all, "all three run at once");
         assert!(two_left, "the two that ended are out of the journal");
         assert!(tokio::task::block_in_place(|| until(&|| kept() == 0)));
+    }
+
+    /// Exit 75 of the gate runs it once more, without the repository, after the gap its configuration names.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_gate_that_leaves_work_runs_again_after_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(
+            at("gate.json"),
+            json!({"budgets": {"create_min_gap_secs": 1}}).to_string(),
+        )
+        .unwrap();
+        // leaves work the first time only; records how many arguments it was given after `--config FILE`
+        let script = format!(
+            "shift 2; echo \"$#\" >> {runs}; [ -e {asked} ] || {{ touch {asked}; exit 75; }}",
+            runs = at("runs").display(),
+            asked = at("asked").display(),
+        );
+        let cfg: crate::config::Config = serde_json::from_value(json!({
+            "forge_api": "https://forge.example.org/api/v1",
+            "forge_web": "https://forge.example.org",
+            "forge_hosts": ["forge.example.org"],
+            "github": {"api": "https://api.example.org", "uploads": "https://up.example.org", "orgs": []},
+            "gitlab": {"api": "https://gl.example.org/api/v4", "groups": []},
+            "hook_commands": {"gate": ["/bin/sh", "-c", script, "hook", "--config", at("gate.json")]},
+        }))
+        .unwrap();
+        let (bridge, workers) =
+            Bridge::new(cfg, crate::config::Credentials::from_pairs(&[]), None).unwrap();
+        bridge.run_workers(workers);
+        let started = std::time::Instant::now();
+        let job = Job {
+            command: "gate",
+            key: "gate:o/r".into(),
+            args: vec!["o/r".into()],
+        };
+        assert_eq!(bridge.hooks.enqueue(job), "queued");
+        let runs = || std::fs::read_to_string(at("runs")).unwrap_or_default();
+        tokio::task::block_in_place(|| {
+            for _ in 0..1000 {
+                if runs().lines().count() == 2 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        assert_eq!(runs(), "1\n0\n");
+        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        assert_eq!(runs().lines().count(), 2, "nothing left, nothing runs");
     }
 }
