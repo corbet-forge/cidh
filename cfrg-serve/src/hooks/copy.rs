@@ -2,9 +2,10 @@
 //!
 //! Forgejo system webhook events `repository` (actions `created`, `renamed`, `transferred`) and `push`. The job is `cfrg native
 //! --provider copy --repository OWNER/REPO --apply`: idempotent, a repository already covered is only read. A deleted repository is the
-//! daily drift run's business. Forgejo v15 sends no webhook for a rename or a transfer: `renamed` and `transferred` queue a copy
-//! only once the forge sends such an event; until then `cfrg native --provider copy --repository OWNER/REPO --apply` by hand, or the daily run,
-//! makes its copy (`cfrg daily --repository` does not: a run of one repository leaves the copy alone). This hook is the only one that writes the copy mirrors: a placement, which runs beside it, leaves them alone.
+//! daily drift run's business. Forgejo sends no webhook for a rename or a transfer (checked at
+//! 17.0.5, `services/webhook/notifier.go`), so `renamed` and `transferred` queue a copy only once it does. Right after one:
+//! push once, or run the copy command with `--repository OWNER/REPO` where this service runs; otherwise the daily run makes the
+//! copy (`cfrg daily --repository` does not: a run of one repository leaves the copy alone). This hook is the only one that writes the copy mirrors: a placement, which runs beside it, leaves them alone.
 use super::{event, valid_repo, Job};
 use http::HeaderMap;
 use serde_json::Value;
