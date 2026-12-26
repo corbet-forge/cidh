@@ -530,3 +530,13 @@ async fn a_private_source_is_written_only_to_a_private_copy() {
         assert_eq!(writes > 0, written, "{source} {github}: {writes} writes");
     }
 }
+
+#[tokio::test]
+async fn a_public_repository_of_an_owner_that_is_not_public_is_not_written_to_a_public_copy() {
+    for internal in [json!(true), json!(null)] {
+        let w = World::with(|st| st.internal = internal.clone()).await;
+        let out = w.sync(false).await;
+        assert_eq!(statuses(&out), ["refused", "refused"], "{internal} {out:?}");
+        assert!(w.gh.writes().is_empty() && w.gl.writes().is_empty());
+    }
+}

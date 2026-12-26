@@ -201,6 +201,7 @@ pub struct State {
     pub dispatch_status: u16,
     /// What the forge and the two providers say about privacy (`Value::Null`: they do not say).
     pub private: Value,
+    pub internal: Value,
     pub g_private: Value,
     pub l_visibility: Value,
 }
@@ -284,6 +285,7 @@ impl World {
             l_links: vec![],
             dispatch_status: 204,
             private: json!(false),
+            internal: json!(false),
             g_private: json!(false),
             l_visibility: json!("public"),
         };
@@ -375,11 +377,14 @@ fn forgejo(st: &Arc<Mutex<State>>, r: &Req) -> Resp {
         // Forgejo answers a moved repository at its old path (redirect) with the current full name.
         return json_resp(
             200,
-            json!({"mirror": st.mirror, "private": false, "full_name": "example-fsl/ccvl"}),
+            json!({"mirror": st.mirror, "private": false, "internal": false, "full_name": "example-fsl/ccvl"}),
         );
     }
     if p == "/api/v1/repos/example-fsl/ccvl" {
-        return json_resp(200, json!({"mirror": st.mirror, "private": st.private}));
+        return json_resp(
+            200,
+            json!({"mirror": st.mirror, "private": st.private, "internal": st.internal}),
+        );
     }
     if p == format!("/api/v1/repos/example-fsl/ccvl/releases/tags/{}", st.tag) {
         let assets: Vec<Value> = st

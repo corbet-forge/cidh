@@ -84,7 +84,7 @@ impl Primary {
         {
             self.repo = current.to_owned();
         }
-        self.private = cfrgf::visibility::private_in(&info);
+        self.private = cfrgf::visibility::source_private_in(&info);
         if info["mirror"].as_bool() == Some(true) {
             return Ok(Some(
                 "a pull mirror of someone else's project: releases of contributed projects are not relayed (R11)".into(),
