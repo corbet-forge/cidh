@@ -165,8 +165,11 @@ impl Bridge {
         let mut wiki_pending = HashSet::new();
         for job in resumed {
             let queued = if job.command == crate::hooks::WIKI {
-                wiki_pending.insert(job.key.clone());
-                wiki_tx.try_send(job.key.clone()).is_ok()
+                let sent = wiki_tx.try_send(job.key.clone()).is_ok();
+                if sent {
+                    wiki_pending.insert(job.key.clone());
+                }
+                sent
             } else {
                 let Some(dispatch) = Dispatch::from_args(&job.args) else {
                     log(

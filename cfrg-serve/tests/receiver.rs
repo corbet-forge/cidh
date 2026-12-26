@@ -1133,3 +1133,17 @@ async fn a_dispatch_that_cannot_be_written_down_is_not_accepted() {
     let wiki = json!({"action": "edited", "repository": {"id": 8}});
     assert_eq!(forgejo_event(&rig, "wiki", &wiki).await.0, 503);
 }
+
+#[tokio::test]
+async fn a_wiki_hint_that_found_the_line_full_at_the_start_is_not_taken_for_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("journal.json");
+    // one more than the line holds
+    let entries: Vec<Value> = (1..=65)
+        .map(|id| json!({"command": "wiki", "key": id.to_string(), "args": [id.to_string()]}))
+        .collect();
+    std::fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();
+    let rig = journaled_rig(journal.to_str().unwrap(), "off").await;
+    let event = json!({"action": "edited", "repository": {"id": 65}});
+    assert_eq!(forgejo_event(&rig, "wiki", &event).await.0, 503);
+}

@@ -208,7 +208,7 @@ impl Queue {
         // once per process and bounded by the configuration: the static lifetime `Job` wants
         let commands: Vec<&'static str> = commands
             .map(|c| &*Box::leak(c.clone().into_boxed_str()))
-            .chain(served.iter().copied())
+            .chain([RELAY, WIKI])
             .collect();
         let mut jobs: Vec<Job> = Vec::new();
         for kept in found {
@@ -232,8 +232,23 @@ impl Queue {
         }
         *self.journal.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((path.to_owned(), jobs.iter().map(Kept::from).collect()));
-        let (own, hooks): (Vec<Job>, Vec<Job>) =
-            jobs.into_iter().partition(|j| served.contains(&j.command));
+        let (own, hooks): (Vec<Job>, Vec<Job>) = jobs
+            .into_iter()
+            .partition(|j| j.command == RELAY || j.command == WIKI);
+        // what is not served in this process (the relay login is missing, say) stays in the file for one that serves it
+        let own = own
+            .into_iter()
+            .filter(|j| {
+                let here = served.contains(&j.command);
+                if !here {
+                    log(
+                        "held",
+                        json!({"kind": "resumed", "command": j.command, "key": j.key, "reason": "not served now"}),
+                    );
+                }
+                here
+            })
+            .collect();
         for job in hooks {
             let (command, key) = (job.command, job.key.clone());
             let id = format!("{command}/{key}");
@@ -270,6 +285,20 @@ impl Queue {
                     );
                 }
             }
+        }
+    }
+
+    /// A job without an exit code keeps one entry, however often its key comes: a second one goes.
+    fn unended(&self, job: &Job) {
+        let kept = Kept::from(job);
+        let twice = self
+            .journal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|(_, jobs)| jobs.iter().filter(|j| **j == kept).count() > 1);
+        if twice {
+            self.done(job);
         }
     }
 
@@ -451,6 +480,8 @@ pub fn run(bridge: Arc<Bridge>, mut rx: mpsc::Receiver<Job>) {
             // one attempt per event: a failed command leaves the journal too, one without an exit code stays for the next start
             if code.is_some() {
                 bridge.hooks.done(&job);
+            } else {
+                bridge.hooks.unended(&job);
             }
             let exit = code.unwrap_or(1);
             log(

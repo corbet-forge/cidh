@@ -126,3 +126,32 @@ async fn a_command_killed_by_a_signal_stays_in_the_journal() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(kept(dir.path()), 1);
 }
+
+#[tokio::test]
+async fn a_key_without_an_exit_code_keeps_one_entry_however_often_its_event_comes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ran = dir.path().join("ran");
+    let (bridge, workers) = bridge(
+        dir.path(),
+        &format!("echo >> {}; kill -9 $$", ran.display()),
+    );
+    bridge.run_workers(workers);
+    for runs in 1..=3 {
+        assert_eq!(created(&bridge), (202, "queued"));
+        until(|| fs::read_to_string(&ran).is_ok_and(|t| t.lines().count() == runs)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(kept(dir.path()), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_relay_or_wiki_entry_stays_while_nothing_here_serves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // neither a relay nor a wiki leg in this process
+    let entries = r#"[{"command":"relay","key":"a","args":["forgejo","8","issue","2","changed"]},{"command":"wiki","key":"8","args":["8"]}]"#;
+    fs::write(dir.path().join("journal.json"), entries).unwrap();
+    let (bridge, workers) = bridge(dir.path(), "true");
+    bridge.run_workers(workers);
+    assert_eq!(created(&bridge), (202, "queued"));
+    until(|| kept(dir.path()) == 2).await;
+}
