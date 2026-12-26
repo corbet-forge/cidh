@@ -6,18 +6,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
-### Added
-- `cfrg-serve`: `hook_journal` (a file on a volume that outlives the pod): an accepted hook job is written there before the 202
-  goes out and taken out when its command has ended; what a restart left is queued again at start, the same keys merged.
-  Relay dispatches and wiki hints are written and run again the same way.
-
-### Changed
-- `cfrg-serve`: with `hook_journal`, a hook command killed by a signal keeps its entry and runs at the next start; only a
-  command that returned an exit code has ended.
-
 ## [0.5.7]
 
 ### Added
+- `cfrg-serve`: `hook_journal` (a file on a volume that outlives the pod): an accepted hook job, relay dispatch or wiki hint
+  is written there before the 202 goes out and taken out when it has ended; what a restart left is queued again at start,
+  the same keys merged. A hook command killed by a signal has not ended and keeps its entry.
 - `cidh-downsync lock-refresh` (the spool) and `cidh-downsync lockrefresh OWNER/REPO TAG` (the `/hooks/lockrefresh`
   hook): on a published release, dispatch `lock-refresh.yml` in the dependents of the released crate — a port of the
   old `release-lock-refresh.sh` and its `lockrefresh.sh` wrapper over cidf's `http::Http`, with no compiled-in forge
@@ -37,6 +31,8 @@ All notable changes are recorded here. The format follows
   only with a cfrg whose run of one repository leaves the copy to its writer.
 
 ### Changed
+- `cfrg-serve` release upload: a private source is never written to a copy that is not private, and a repository that says
+  public while its owner is not public, or that is `internal`, counts as not public.
 - `cidh-events record rebasered` records nothing for a repository that has no open `renovate/*` pull request. It now
   refuses to start without `EVENT_FORGE_API`, `EVENT_FORGE_TOKEN` (a file) and `EVENT_FORGE_CA`.
 - `cidh-downsync dispatch`, `downsync` and `handoff` exit 1 when a dispatch they owed was not made (the forge refused
