@@ -284,7 +284,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 [[package]]
 name = "cfgj"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#12c9cff944d5b2ca7b7de30c1eda970bb6549f60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dbe17ce5177304ecc0cdfb8d9810ddda57fd86b6"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -296,7 +296,7 @@ dependencies = [
 [[package]]
 name = "cfrg-relay"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#5e4d252299561dc6b2fea74fde5445298dd28763"
+source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#a4b93a7578e7a6bf47cbc6de4a3091462d4261d6"
 dependencies = [
  "cfgj",
  "cfrgf",
@@ -347,7 +347,7 @@ dependencies = [
 [[package]]
 name = "cfrgf"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#12c9cff944d5b2ca7b7de30c1eda970bb6549f60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dbe17ce5177304ecc0cdfb8d9810ddda57fd86b6"
 dependencies = [
  "cfrgl",
  "cidf",
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "cfrgg"
 version = "0.5.6"
-source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#15024a1132e86318c2d811b1063f8fb360aaa2f1"
+source = "git+https://git.corbet.ch/corbet-forge/cidg?branch=main#199cc50e5db57fac7e81d3e3a19d1e2162eb3a83"
 dependencies = [
  "cevt 0.1.0 (git+https://git.corbet.ch/corbet-infra/chqe.git?rev=0a780eced278a4ddbe36b9576d6fb90b0a761662)",
  "cfrgf",
@@ -387,8 +387,9 @@ dependencies = [
 [[package]]
 name = "cfrgi"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#5e4d252299561dc6b2fea74fde5445298dd28763"
+source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#a4b93a7578e7a6bf47cbc6de4a3091462d4261d6"
 dependencies = [
+ "base64 0.23.1",
  "cfrgf",
  "cfrgg",
  "cfrgl",
@@ -419,7 +420,7 @@ dependencies = [
 [[package]]
 name = "cfrgp"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidp?branch=main#a9b5a362befc14cd6a92ff259b728f31226b2c24"
+source = "git+https://git.corbet.ch/corbet-forge/cidp?branch=main#87ad192c6ed597e6d36a1de34a36a20fc059536c"
 dependencies = [
  "cfrgf",
  "cfrgg",
@@ -433,7 +434,7 @@ dependencies = [
 [[package]]
 name = "cfrgv"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidv?branch=main#c98b4d5b84410be17867c60a512c4568805697e1"
+source = "git+https://git.corbet.ch/corbet-forge/cidv?branch=main#8d3bb87f6ba34c589e62817e30d88e3be504f72f"
 dependencies = [
  "base64 0.23.1",
  "hex",
@@ -445,7 +446,7 @@ dependencies = [
 [[package]]
 name = "cghb"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#12c9cff944d5b2ca7b7de30c1eda970bb6549f60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dbe17ce5177304ecc0cdfb8d9810ddda57fd86b6"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -459,7 +460,7 @@ dependencies = [
 [[package]]
 name = "cglb"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#12c9cff944d5b2ca7b7de30c1eda970bb6549f60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dbe17ce5177304ecc0cdfb8d9810ddda57fd86b6"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -494,7 +495,7 @@ dependencies = [
 [[package]]
 name = "cidf"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#12c9cff944d5b2ca7b7de30c1eda970bb6549f60"
+source = "git+https://git.corbet.ch/corbet-forge/cidf?branch=main#dbe17ce5177304ecc0cdfb8d9810ddda57fd86b6"
 dependencies = [
  "getrandom 0.4.4",
  "rustls",
@@ -669,7 +670,7 @@ dependencies = [
 [[package]]
 name = "cqlt"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#ba153dd41c4fe8aabb983082b11c2854008ead90"
+source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#7d4879910941363b5ebf08a02553eb1664d4a41a"
 dependencies = [
  "serde",
  "serde_json",
@@ -2119,9 +2120,9 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.108"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1963008aae6e8f70ab88410a96388f7c8b11b0e49e6bc8f346fbb2fb4f25985c"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]
