@@ -42,7 +42,7 @@ export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld
 
 # cidh links C code (aws-lc and ring, through rustls), so the musl target needs a C compiler for musl besides the toolchain's own linker.
 # The compiler is part of the checksum, so it is fixed: the job's environment may name one (CC_x86_64_unknown_linux_musl, the only
-# override); otherwise it is the one of nixpkgs at the revision infra's flake.lock holds for its `nixpkgs` input (verified by its narHash),
+# override); otherwise it is the one of nixpkgs at the revision the configuration repository's flake.lock holds for its `nixpkgs` input (verified by its narHash),
 # never a musl-gcc that happens to be on PATH and never a moving name.
 if [ -z "${CC_x86_64_unknown_linux_musl:-}" ]; then
   cc_out=$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/a32edd7654519351e48e80372a928df336394670?narHash=sha256-RjR8AyvGlWuw16XRj7C1YDEw4E27ciuyPeB2nDMzgTU%3D#pkgsCross.musl64.stdenv.cc^out') \

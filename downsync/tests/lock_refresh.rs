@@ -1,4 +1,4 @@
-//! Ported from infra `scripts/release-lock-refresh.test.sh` (the same cases): both kinds of dependent are found
+//! Ported from the configuration repository's `scripts/release-lock-refresh.test.sh` (the same cases): both kinds of dependent are found
 //! (a git source under any owner spelling, a registry package on its own default branch), nothing else is
 //! dispatched, a 404 costs nothing, a non-crate and an unseen repository dispatch nothing, the cap holds, an
 //! unreadable repository list changes nothing, malformed requests are dropped and deleted, and the token never

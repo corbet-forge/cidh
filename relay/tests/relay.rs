@@ -1,4 +1,4 @@
-//! Ported from infra `tools/tests/webhook-relay-wake.test.py` (the relay half; the `wake-drain` half is the receiving
+//! Ported from the configuration repository's `tools/tests/webhook-relay-wake.test.py` (the relay half; the `wake-drain` half is the receiving
 //! side and belongs to the runner dispatcher): the wake-up, the push path with its forward, the Flux poke, and the
 //! confirmation against a fake Kubernetes API that plays source-controller.
 

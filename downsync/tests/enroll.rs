@@ -1,4 +1,4 @@
-//! Ported from infra `scripts/downsync-enroll.test.py` (the same cases, the same numbers): discovery, apply,
+//! Ported from the configuration repository's `scripts/downsync-enroll.test.py` (the same cases, the same numbers): discovery, apply,
 //! the unattended `apply --only` + `prune`, check and the command line, against an in-process fake forge behind
 //! cidf's `Http` and a stub `sops` script. Tokens are real in the sense that matters: a repository-limited
 //! token reads exactly its repositories. Synthetic names only; token-like values are assembled at run time.

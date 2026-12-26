@@ -1,4 +1,4 @@
-//! Ported from infra `scripts/downsync-dispatch.test.sh` (the same cases, the same numbers): which downstreams are
+//! Ported from the configuration repository's `scripts/downsync-dispatch.test.sh` (the same cases, the same numbers): which downstreams are
 //! dispatched, what is sent, what is refused, and that the token never reaches the log or a URL. The forge is a fake
 //! behind cidf's `Http`; a route may answer an anonymous request differently.
 
