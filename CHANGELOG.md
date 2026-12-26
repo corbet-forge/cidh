@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `cfrg-serve`: `hook_journal` (a file on a volume that outlives the pod): an accepted hook job is written there before the 202
+  goes out and taken out when its command has ended; what a restart left is queued again at start, the same keys merged.
+
 ## [0.5.7]
 
 ### Added

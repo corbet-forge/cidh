@@ -36,6 +36,10 @@ pub struct Config {
     /// A key `hook_commands` does not configure is logged and skipped.
     #[serde(default)]
     pub start_commands: Vec<String>,
+    /// File on a volume that outlives the pod: every accepted hook job is in it until its command has ended, and what is left
+    /// is queued again at start. Unset: the queue lives in memory only and a restart drops it.
+    #[serde(default)]
+    pub hook_journal: Option<std::path::PathBuf>,
     /// The repositories `/hooks/replicate` acts on: the path of a JSON file, an array of `OWNER/REPO` (the deployment generates it
     /// from the same facts as the replication itself). A push to any other repository is logged as `filtered` and never queued.
     /// Absent, unreadable, malformed or empty = no filter: every repository is queued, so a missing list can never lose a replication.

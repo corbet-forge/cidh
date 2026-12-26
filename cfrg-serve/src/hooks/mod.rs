@@ -6,11 +6,15 @@
 //! copy or gate backlog never holds a published release back (or loses it with the pod), and so has `place`, which talks to
 //! every copy service and must not hold the git copy of the next push back. A job already queued for the same
 //! key is dropped as a duplicate. One attempt per event (R30): nothing is retried; the next event, or the daily drift run, repairs a failure.
+//! With `hook_journal` a restart is no lost attempt: a job that had not ended is queued again at start.
 use crate::server::{log, Bridge};
 use http::HeaderMap;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
+    io::Write,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -108,6 +112,35 @@ pub struct Queue {
     jobs_tx: mpsc::Sender<Job>,
     place_tx: mpsc::Sender<Job>,
     pending: Mutex<HashSet<String>>,
+    /// The accepted jobs that have not ended, as in the file; `None` without `hook_journal`.
+    journal: Mutex<Option<(PathBuf, Vec<Kept>)>>,
+}
+
+/// A job as the journal file holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    command: String,
+    key: String,
+    args: Vec<String>,
+}
+
+impl From<&Job> for Kept {
+    fn from(job: &Job) -> Self {
+        Self {
+            command: job.command.into(),
+            key: job.key.clone(),
+            args: job.args.clone(),
+        }
+    }
+}
+
+/// Replaces the file whole: a kill at any point leaves the old list or the new one.
+fn save(path: &Path, jobs: &[Kept]) -> std::io::Result<()> {
+    let next = path.with_extension("next");
+    let mut file = std::fs::File::create(&next)?;
+    file.write_all(&serde_json::to_vec(jobs)?)?;
+    file.sync_all()?;
+    std::fs::rename(&next, path)
 }
 
 impl Queue {
@@ -130,6 +163,7 @@ impl Queue {
                 jobs_tx,
                 place_tx,
                 pending: Mutex::new(HashSet::new()),
+                journal: Mutex::new(None),
             },
             rx,
             fast_rx,
@@ -138,7 +172,122 @@ impl Queue {
         )
     }
 
-    /// "queued", "duplicate" or "busy".
+    /// Reads the journal and queues what it holds, the same keys merged; `commands` are the configured ones (a kept job of
+    /// another command is dropped, one log line). Called once, before the first event is accepted.
+    pub fn resume<'a>(&self, path: &Path, commands: impl Iterator<Item = &'a String>) {
+        let found: Vec<Kept> = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                log(
+                    "journal-unreadable",
+                    json!({"file": path, "error": error.to_string()}),
+                );
+                Vec::new()
+            }),
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    log(
+                        "journal-unreadable",
+                        json!({"file": path, "error": error.to_string()}),
+                    );
+                }
+                Vec::new()
+            }
+        };
+        // once per process and bounded by the configuration: the static lifetime `Job` wants
+        let commands: Vec<&'static str> = commands
+            .map(|c| &*Box::leak(c.clone().into_boxed_str()))
+            .collect();
+        let mut jobs: Vec<Job> = Vec::new();
+        for kept in found {
+            let Some(command) = commands.iter().find(|c| **c == kept.command) else {
+                log(
+                    "refused",
+                    json!({"kind": "resumed", "command": kept.command, "key": kept.key, "reason": "no command configured"}),
+                );
+                continue;
+            };
+            if !jobs
+                .iter()
+                .any(|j| j.command == *command && j.key == kept.key)
+            {
+                jobs.push(Job {
+                    command,
+                    key: kept.key,
+                    args: kept.args,
+                });
+            }
+        }
+        *self.journal.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((path.to_owned(), jobs.iter().map(Kept::from).collect()));
+        for job in jobs {
+            let (command, key) = (job.command, job.key.clone());
+            let id = format!("{command}/{key}");
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(id.clone());
+            // a full queue keeps the job in the file for the next start
+            let state = if self.sender(command).try_send(job).is_ok() {
+                "queued"
+            } else {
+                self.forget(&id);
+                "busy"
+            };
+            log(
+                "accepted",
+                json!({"kind": "resumed", "command": command, "key": key, "state": state}),
+            );
+        }
+    }
+
+    /// Takes one entry of this job out of the journal: its command has ended, or it was never queued.
+    pub fn done(&self, job: &Job) {
+        let mut journal = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((path, jobs)) = journal.as_mut() {
+            let kept = Kept::from(job);
+            if let Some(at) = jobs.iter().position(|j| *j == kept) {
+                jobs.remove(at);
+                if let Err(error) = save(path, jobs) {
+                    log(
+                        "journal-unwritten",
+                        json!({"file": path, "error": error.to_string()}),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Writes the job down; `false` when a configured journal cannot be written, so that nothing is answered "accepted".
+    fn keep(&self, job: &Job) -> bool {
+        let mut journal = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((path, jobs)) = journal.as_mut() else {
+            return true;
+        };
+        jobs.push(Kept::from(job));
+        let saved = save(path, jobs);
+        if let Err(error) = &saved {
+            jobs.pop();
+            log(
+                "journal-unwritten",
+                json!({"file": path, "error": error.to_string()}),
+            );
+        }
+        saved.is_ok()
+    }
+
+    fn sender(&self, command: &str) -> &mpsc::Sender<Job> {
+        if FAST.contains(&command) {
+            &self.fast_tx
+        } else if JOBS.contains(&command) {
+            &self.jobs_tx
+        } else if PLACE.contains(&command) {
+            &self.place_tx
+        } else {
+            &self.tx
+        }
+    }
+
+    /// "queued", "duplicate", "busy" or "unwritten".
     pub fn enqueue(&self, job: Job) -> &'static str {
         let id = format!("{}/{}", job.command, job.key);
         if !self
@@ -149,16 +298,18 @@ impl Queue {
         {
             return "duplicate";
         }
-        let tx = if FAST.contains(&job.command) {
-            &self.fast_tx
-        } else if JOBS.contains(&job.command) {
-            &self.jobs_tx
-        } else if PLACE.contains(&job.command) {
-            &self.place_tx
-        } else {
-            &self.tx
-        };
-        if tx.try_send(job).is_err() {
+        // in the file before a worker can take it and report it done
+        if !self.keep(&job) {
+            self.forget(&id);
+            return "unwritten";
+        }
+        if let Err(refused) = self.sender(job.command).try_send(job) {
+            let job = match refused {
+                mpsc::error::TrySendError::Full(job) | mpsc::error::TrySendError::Closed(job) => {
+                    job
+                }
+            };
+            self.done(&job);
             self.forget(&id);
             return "busy";
         }
@@ -226,6 +377,7 @@ pub fn accept(
     );
     match state {
         "busy" => (503, "busy"),
+        "unwritten" => (503, "the event could not be written down"),
         s => (202, s),
     }
 }
@@ -280,6 +432,8 @@ pub fn run(bridge: Arc<Bridge>, mut rx: mpsc::Receiver<Job>) {
                     .unwrap_or(1),
                 _ => 1,
             };
+            // one attempt per event: a failed command leaves the journal too
+            bridge.hooks.done(&job);
             log(
                 "done",
                 json!({"kind": "hook", "command": job.command, "key": job.key, "exit": exit}),

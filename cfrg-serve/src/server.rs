@@ -122,6 +122,10 @@ impl Bridge {
         );
         let (hooks, hook_rx, hook_fast_rx, hook_jobs_rx, hook_place_rx) =
             crate::hooks::Queue::new();
+        // what a restart left open is queued before the first event can be accepted
+        if let Some(path) = &cfg.hook_journal {
+            hooks.resume(path, cfg.hook_commands.keys());
+        }
         let extra: Vec<&str> = cfg.forge_hosts.iter().skip(1).map(String::as_str).collect();
         let allow = match &cfg.placement {
             Some(path) => crate::allow::Allow::load(Path::new(path), &extra)?,
