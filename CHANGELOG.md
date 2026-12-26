@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `cfrg-serve`: `github.gate_config` (the write gate's configuration): a release of a repository that has no GitHub copy and
+  that the list does not name ends as `no_copy` instead of waiting for ever.
+
 ### Changed
 - `cfrg-serve`: the gate and the downstream dispatch hooks have a worker each; a long copy no longer holds them.
 - `cfrg-serve` release upload: after a provider answers with a rate limit and names a time (`Retry-After`, or the reset of

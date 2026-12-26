@@ -5,6 +5,7 @@ use super::{
 };
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::path::Path;
 use std::{collections::BTreeMap, sync::Arc};
 
 fn http_error(what: &str, status: u16) -> CopyResult {
@@ -66,17 +67,42 @@ async fn github_token(ctx: &Ctx, api: &str, repo: &str) -> Result<Option<String>
     Ok(Some(t.expose().to_owned()))
 }
 
-/// A token that cannot be had. A copy that does not exist yet (the App is installed on the owner, the repository is not there:
-/// the gate has not created it) is a wait like a missing tag: the release is sent again once the copy exists. Anything else fails.
-fn token_failure(why: &str) -> CopyResult {
-    if why.contains(cghb::relay::REPOSITORY_ABSENT) {
-        result(
-            "pending_tag",
-            "the GitHub copy does not exist yet; cfrg sends the hint again after it creates and pushes it",
-        )
-    } else {
-        result("failed", why)
+/// A token that cannot be had. A copy that does not exist yet (GitHub's 404: the App is installed on the owner, the
+/// repository is not there) is a wait like a missing tag when the gate is to create it: the release is sent again once the
+/// copy exists. When the gate's list, read whole, does not name it, there is nothing to wait for. Anything else fails.
+fn token_failure(why: &str, list: Option<&Path>, copy: &str, source: &str) -> CopyResult {
+    if !why.contains(cghb::relay::REPOSITORY_ABSENT) {
+        return result("failed", why);
     }
+    let waiting = "the GitHub copy does not exist yet; cfrg sends the hint again after it creates and pushes it";
+    match list.map(|file| listed(file, copy, source)) {
+        Some(Ok(false)) => result(
+            "no_copy",
+            "no GitHub copy, and the gate's list names none for this repository",
+        ),
+        Some(Err(unread)) => result("pending_tag", format!("{waiting}; {unread}")),
+        None | Some(Ok(true)) => result("pending_tag", waiting),
+    }
+}
+
+/// Whether the gate's configuration names the GitHub copy `copy`, or any copy fed from the forge repository `source`.
+/// An error when the file is not there, not readable, not whole or lists nothing: that says nothing about the repository.
+fn listed(file: &Path, copy: &str, source: &str) -> Result<bool, String> {
+    let unread = |why: String| format!("the gate's list {} {why}", file.display());
+    let bytes = std::fs::read(file).map_err(|e| unread(format!("could not be read: {e}")))?;
+    let document: Value =
+        serde_json::from_slice(&bytes).map_err(|e| unread(format!("is not whole: {e}")))?;
+    let repos = document["repos"]
+        .as_object()
+        .filter(|repos| !repos.is_empty())
+        .ok_or_else(|| unread("lists no repository".into()))?;
+    let mirror = format!("/{source}.git").to_lowercase();
+    Ok(repos.iter().any(|(name, entry)| {
+        name.eq_ignore_ascii_case(copy)
+            || entry["source"]
+                .as_str()
+                .is_some_and(|path| path.to_lowercase().ends_with(&mirror))
+    }))
 }
 
 pub async fn sync(ctx: &Ctx, primary: &mut Primary, dry: bool) -> Result<CopyResult, Stop> {
@@ -99,7 +125,14 @@ pub async fn sync(ctx: &Ctx, primary: &mut Primary, dry: bool) -> Result<CopyRes
                 "no GitHub credential in this deployment",
             ))
         }
-        Err(why) => return Ok(token_failure(&why)),
+        Err(why) => {
+            return Ok(token_failure(
+                &why,
+                gh.gate_config.as_deref(),
+                &repo,
+                &primary.repo,
+            ))
+        }
     };
     let bearer = format!("Bearer {token}");
     let headers = [
@@ -497,10 +530,53 @@ mod token_tests {
     #[test]
     fn a_copy_that_does_not_exist_yet_waits_and_any_other_token_failure_fails() {
         let absent = format!("github api: {} (404)", cghb::relay::REPOSITORY_ABSENT);
-        assert_eq!(token_failure(&absent).status, "pending_tag");
         assert_eq!(
-            token_failure("github-app-id is not a number").status,
+            token_failure(&absent, None, "o/r", "o/r").status,
+            "pending_tag"
+        );
+        assert_eq!(
+            token_failure("github-app-id is not a number", None, "o/r", "o/r").status,
             "failed"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_copy_is_done_only_when_the_whole_list_does_not_name_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gate-config.json");
+        let absent = cghb::relay::REPOSITORY_ABSENT;
+        let status = |why: &str, list: Option<&Path>| token_failure(why, list, "o/r", "o/r").status;
+        std::fs::write(
+            &file,
+            r#"{"repos":{"o/other":{"source":"/state/src/o/other.git"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(status(absent, Some(&file)), "no_copy");
+        assert_eq!(status(absent, None), "pending_tag");
+        assert_eq!(status("something else", Some(&file)), "failed");
+        for named in [
+            r#"{"repos":{"O/R":{"source":"/state/src/x/y.git"}}}"#,
+            r#"{"repos":{"o/renamed":{"source":"/state/src/o/r.git"}}}"#,
+        ] {
+            std::fs::write(&file, named).unwrap();
+            assert_eq!(status(absent, Some(&file)), "pending_tag", "{named}");
+        }
+        for says_nothing in ["", "{", "{}", r#"{"repos":{}}"#] {
+            std::fs::write(&file, says_nothing).unwrap();
+            let answer = token_failure(absent, Some(&file), "o/r", "o/r");
+            assert_eq!(answer.status, "pending_tag", "{says_nothing}");
+            assert!(
+                answer.detail.contains("the gate's list"),
+                "{}",
+                answer.detail
+            );
+        }
+        let gone = dir.path().join("gone");
+        assert_eq!(status(absent, Some(&gone)), "pending_tag");
     }
 }

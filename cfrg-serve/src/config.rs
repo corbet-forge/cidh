@@ -84,6 +84,9 @@ pub struct GithubConfig {
     #[serde(default = "three")]
     pub min_write_interval_s: f64,
     pub orgs: Vec<String>,
+    /// The write gate's configuration (`gate-config.json`): the list of the GitHub copies that are to exist. With it, a release
+    /// of a repository whose copy GitHub does not know and the list does not name is done, not waiting.
+    pub gate_config: Option<std::path::PathBuf>,
 }
 
 fn three() -> f64 {
