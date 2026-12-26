@@ -31,6 +31,6 @@ cache = false
 [publish]
 
 [runtime]
-tools = []
+tools = ["openssl"]
 
 [toolchain]
