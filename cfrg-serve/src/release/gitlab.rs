@@ -74,6 +74,11 @@ pub async fn sync(ctx: &Ctx, primary: &mut Primary, dry: bool) -> Result<CopyRes
     if project["archived"].as_bool() == Some(true) {
         return Ok(result("skipped", "the copy is archived"));
     }
+    if let Some(why) =
+        cfrgf::visibility::refusal(primary.private, cfrgf::visibility::private_in(&project))
+    {
+        return Ok(result("refused", format!("{why}; nothing is written")));
+    }
     let pid = project["id"].as_u64().unwrap_or(0);
     let pkg = project["path"].as_str().unwrap_or_default().to_owned();
     let base = format!("/projects/{pid}");

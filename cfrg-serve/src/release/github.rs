@@ -132,6 +132,11 @@ pub async fn sync(ctx: &Ctx, primary: &mut Primary, dry: bool) -> Result<CopyRes
     if info["archived"].as_bool() == Some(true) {
         return Ok(result("skipped", "the copy is archived"));
     }
+    if let Some(why) =
+        cfrgf::visibility::refusal(primary.private, cfrgf::visibility::private_in(&info))
+    {
+        return Ok(result("refused", format!("{why}; nothing is written")));
+    }
     if let Some(web) = &gh.web {
         let plain = Api::new(ctx.public_client.clone(), web, &[], None)?;
         let page = plain

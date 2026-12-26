@@ -21,6 +21,8 @@ pub struct Primary {
     pub commit: Option<String>,
     bytes: BTreeMap<String, Vec<u8>>,
     verified: bool,
+    /// What the forge said when it was read; `None`: it did not say.
+    pub private: Option<bool>,
 }
 
 /// The suffixes of the attestation files a build leg attaches next to the binary it tested or checked (`<asset>.tested`,
@@ -60,6 +62,7 @@ impl Primary {
             assets: BTreeMap::new(),
             want: BTreeMap::new(),
             commit: None,
+            private: None,
             bytes: BTreeMap::new(),
             verified: false,
         }
@@ -81,6 +84,7 @@ impl Primary {
         {
             self.repo = current.to_owned();
         }
+        self.private = cfrgf::visibility::private_in(&info);
         if info["mirror"].as_bool() == Some(true) {
             return Ok(Some(
                 "a pull mirror of someone else's project: releases of contributed projects are not relayed (R11)".into(),

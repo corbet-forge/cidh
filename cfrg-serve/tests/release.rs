@@ -500,3 +500,33 @@ async fn an_unreadable_actions_setting_fails_closed_with_its_real_reason() {
     assert!(!detail.contains("Actions is on"), "{detail}");
     assert!(w.gh.writes().is_empty());
 }
+
+#[tokio::test]
+async fn a_private_source_is_written_only_to_a_private_copy() {
+    // (the forge says, GitHub says, GitLab says, the copies are written)
+    for (source, github, gitlab, written) in [
+        (json!(true), json!(true), json!("private"), true),
+        (json!(true), json!(false), json!("public"), false),
+        (json!(true), json!(null), json!(null), false),
+        (json!(true), json!(false), json!("internal"), false),
+        (json!(false), json!(true), json!("private"), true),
+        (json!(false), json!(false), json!("public"), true),
+        (json!(null), json!(false), json!("public"), false),
+    ] {
+        let w = World::with(|st| {
+            st.private = source.clone();
+            st.g_private = github.clone();
+            st.l_visibility = gitlab.clone();
+        })
+        .await;
+        let out = w.sync(false).await;
+        let wanted = if written { "synced" } else { "refused" };
+        assert_eq!(
+            statuses(&out),
+            [wanted, wanted],
+            "{source} {github} {out:?}"
+        );
+        let writes = w.gh.writes().len() + w.gl.writes().len();
+        assert_eq!(writes > 0, written, "{source} {github}: {writes} writes");
+    }
+}

@@ -199,6 +199,10 @@ pub struct State {
     pub l_links: Vec<Value>,
     /// What the Forgejo dispatch endpoint answers (204 = started).
     pub dispatch_status: u16,
+    /// What the forge and the two providers say about privacy (`Value::Null`: they do not say).
+    pub private: Value,
+    pub g_private: Value,
+    pub l_visibility: Value,
 }
 
 pub fn make_files() -> BTreeMap<String, Vec<u8>> {
@@ -279,6 +283,9 @@ impl World {
             l_release: None,
             l_links: vec![],
             dispatch_status: 204,
+            private: json!(false),
+            g_private: json!(false),
+            l_visibility: json!("public"),
         };
         setup(&mut st);
         let st = Arc::new(Mutex::new(st));
@@ -372,7 +379,7 @@ fn forgejo(st: &Arc<Mutex<State>>, r: &Req) -> Resp {
         );
     }
     if p == "/api/v1/repos/example-fsl/ccvl" {
-        return json_resp(200, json!({"mirror": st.mirror, "private": false}));
+        return json_resp(200, json!({"mirror": st.mirror, "private": st.private}));
     }
     if p == format!("/api/v1/repos/example-fsl/ccvl/releases/tags/{}", st.tag) {
         let assets: Vec<Value> = st
@@ -412,7 +419,9 @@ fn github(st: &Arc<Mutex<State>>, store_url: &str, r: &Req) -> Resp {
     }
     match (m, parts.as_slice()) {
         ("GET", ["web", "example-fsl"]) => bytes_resp(st.g_org_page, b"<html></html>".to_vec()),
-        ("GET", ["repos", "example-fsl", "ccvl"]) => json_resp(200, json!({"archived": false})),
+        ("GET", ["repos", "example-fsl", "ccvl"]) => {
+            json_resp(200, json!({"archived": false, "private": st.g_private}))
+        }
         ("GET", ["repos", "example-fsl", "ccvl", "git", "ref", "tags", tag]) => {
             match st.g_tags.get(&unquote(tag)) {
                 Some(sha) => json_resp(200, json!({"object": {"type": "commit", "sha": sha}})),
@@ -512,7 +521,7 @@ fn gitlab(st: &Arc<Mutex<State>>, r: &Req) -> Resp {
     {
         return json_resp(
             200,
-            json!({"id": 77, "path": "ccvl", "archived": false, "builds_access_level": st.l_builds, "jobs_enabled": st.l_builds != "disabled"}),
+            json!({"id": 77, "path": "ccvl", "archived": false, "visibility": st.l_visibility, "builds_access_level": st.l_builds, "jobs_enabled": st.l_builds != "disabled"}),
         );
     }
     let Some(rest) = p.strip_prefix("/api/v4/projects/77/") else {
