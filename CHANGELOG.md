@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.8]
+
 ### Changed
 - `cfrg-serve` `/hooks/rebasered`: a failed run (`action_run_failure`) of a `renovate/` pull request of the repository
   itself plans a pass as a green one does. The forge's hook has to send that event too.
