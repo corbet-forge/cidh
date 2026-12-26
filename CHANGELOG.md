@@ -6,6 +6,10 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `cfrg-serve` `/hooks/rebasered`: a failed run (`action_run_failure`) of a `renovate/` pull request of the repository
+  itself plans a pass as a green one does. The forge's hook has to send that event too.
+
 ### Added
 - `cfrg-serve`: a `gate` command that exits 75 (work that only a wait holds) is run once more, without a repository, after the creation gap of the configuration it names, or after the time GitHub named. Put `gate` in `start_commands` so that a restart starts it anew.
 - `cfrg-serve`: `github.gate_config` (the write gate's configuration): a release of a repository that has no GitHub copy and
