@@ -620,3 +620,39 @@ fn lock_refresh_binary_without_a_spool_exits_one() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn a_search_answer_without_its_list_is_a_failed_listing() {
+    let mut r = rig();
+    r.fake.routes.insert(
+        format!("GET {API}/repos/search?archived=false&limit=50&page=1"),
+        (200, "<html>signed out</html>".to_string()),
+    );
+    ask(&r, "r1", "o/pkg v1.2.0");
+    let rn = run_spool(&r, None);
+    assert!(r.fake.posts().is_empty());
+    assert!(
+        rn.err.contains("answered no list (page 1)"),
+        "{}",
+        all_log(&rn)
+    );
+    assert!(!all_log(&rn).contains("does not see"), "{}", all_log(&rn));
+}
+
+#[test]
+fn a_request_that_cannot_be_read_stays_and_the_run_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rig();
+    ask(&r, "r1", "o/pkg v1.2.0");
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(r.spool.join("r1"), closed).unwrap();
+    // Root reads a closed file all the same: there the case cannot be made.
+    if std::fs::read(r.spool.join("r1")).is_ok() {
+        return;
+    }
+    let rn = run_spool(&r, None);
+    assert_eq!(rn.status, 1, "{}", all_log(&rn));
+    assert!(r.spool.join("r1").exists());
+    std::fs::remove_dir_all(&r.spool).unwrap();
+    assert_eq!(run_spool(&r, None).status, 1);
+}

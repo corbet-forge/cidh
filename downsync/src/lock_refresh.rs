@@ -153,14 +153,17 @@ fn all_repos(
             );
             return Err(());
         }
+        // A body without its list is not "no repositories": nothing would be dispatched and nothing said.
         let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        let data: Vec<Value> = v
-            .get("data")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let Some(data) = v.get("data").and_then(Value::as_array) else {
+            log_err(
+                o,
+                &format!("the repository search answered no list (page {page})"),
+            );
+            return Err(());
+        };
         let count = data.len();
-        for entry in &data {
+        for entry in data {
             if entry.get("archived").and_then(Value::as_bool) == Some(true)
                 || entry.get("empty").and_then(Value::as_bool) == Some(true)
             {
@@ -370,21 +373,30 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
 /// The spool runner: handle every request in `spool_dir` once, in sorted order. Each file is deleted as it is
 /// read (handled once), a request without a repository and a tag is dropped.
 pub fn run_spool(http: &dyn Http, cfg: &LockRefreshConfig, spool_dir: &Path, o: &mut Out) -> i32 {
-    let mut paths: Vec<PathBuf> = fs::read_dir(spool_dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .collect::<Vec<PathBuf>>()
-        })
-        .unwrap_or_default();
+    let mut paths: Vec<PathBuf> = match fs::read_dir(spool_dir) {
+        Ok(entries) => entries.filter_map(Result::ok).map(|e| e.path()).collect(),
+        Err(e) => {
+            log_err(o, &format!("the spool could not be read: {e}"));
+            return 1;
+        }
+    };
     paths.sort();
     let mut count = 0usize;
+    let mut status = 0;
     for path in paths {
         if !path.is_file() {
             continue;
         }
-        let text = fs::read_to_string(&path).unwrap_or_default();
+        // A request that cannot be read stays for the next run; bytes that are no text are a
+        // malformed request, dropped like any other.
+        let text = match fs::read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).unwrap_or_default(),
+            Err(e) => {
+                log_err(o, &format!("a request could not be read: {e}"));
+                status = 1;
+                continue;
+            }
+        };
         let first_line = text.lines().next().unwrap_or("");
         let mut words = first_line.split_whitespace();
         let (repo, tag) = (words.next(), words.next());
@@ -396,7 +408,7 @@ pub fn run_spool(http: &dyn Http, cfg: &LockRefreshConfig, spool_dir: &Path, o: 
         }
     }
     log(o, &format!("{count} request(s) handled"));
-    0
+    status
 }
 
 #[cfg(test)]
