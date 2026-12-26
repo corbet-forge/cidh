@@ -36,7 +36,7 @@ pub struct Config {
     /// A key `hook_commands` does not configure is logged and skipped.
     #[serde(default)]
     pub start_commands: Vec<String>,
-    /// File on a volume that outlives the pod: every accepted hook job is in it until its command has ended, and what is left
+    /// File on a volume that outlives the pod: every accepted hook job, relay dispatch and wiki hint is in it until it has ended, and what is left
     /// is queued again at start. Unset: the queue lives in memory only and a restart drops it.
     #[serde(default)]
     pub hook_journal: Option<std::path::PathBuf>,

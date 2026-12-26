@@ -83,6 +83,25 @@ struct DispatchJob {
     replay_key: Option<String>,
 }
 
+// Both may run a second time after a restart (`hook_journal`). The relay takes only a hint and reads everything else from the
+// forges, writes its intent before a request and looks for its own marker before it creates; the wiki leg only brings
+// copies up to date and never forces.
+fn relay_job(dispatch: &Dispatch) -> crate::hooks::Job {
+    crate::hooks::Job {
+        command: crate::hooks::RELAY,
+        key: format!("{}/{}", dispatch.key(), dispatch.action),
+        args: dispatch.args(),
+    }
+}
+
+fn wiki_job(repository: &str) -> crate::hooks::Job {
+    crate::hooks::Job {
+        command: crate::hooks::WIKI,
+        key: repository.to_owned(),
+        args: vec![repository.to_owned()],
+    }
+}
+
 pub struct Bridge {
     allow: crate::allow::Allow,
     ctx: Arc<Ctx>,
@@ -123,9 +142,17 @@ impl Bridge {
         let (hooks, hook_rx, hook_fast_rx, hook_jobs_rx, hook_place_rx) =
             crate::hooks::Queue::new();
         // what a restart left open is queued before the first event can be accepted
-        if let Some(path) = &cfg.hook_journal {
-            hooks.resume(path, cfg.hook_commands.keys());
-        }
+        let served: Vec<&'static str> = [
+            relay.as_ref().map(|_| crate::hooks::RELAY),
+            cfg.wiki.as_ref().map(|_| crate::hooks::WIKI),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let resumed = match &cfg.hook_journal {
+            Some(path) => hooks.resume(path, cfg.hook_commands.keys(), &served),
+            None => Vec::new(),
+        };
         let extra: Vec<&str> = cfg.forge_hosts.iter().skip(1).map(String::as_str).collect();
         let allow = match &cfg.placement {
             Some(path) => crate::allow::Allow::load(Path::new(path), &extra)?,
@@ -135,6 +162,33 @@ impl Bridge {
         let (release_tx, release_rx) = mpsc::channel(64);
         let (dispatch_tx, dispatch_rx) = mpsc::channel(256);
         let (wiki_tx, wiki_rx) = mpsc::channel(64);
+        let mut wiki_pending = HashSet::new();
+        for job in resumed {
+            let queued = if job.command == crate::hooks::WIKI {
+                wiki_pending.insert(job.key.clone());
+                wiki_tx.try_send(job.key.clone()).is_ok()
+            } else {
+                let Some(dispatch) = Dispatch::from_args(&job.args) else {
+                    log(
+                        "refused",
+                        json!({"kind": "resumed", "command": job.command, "key": job.key, "reason": "shape"}),
+                    );
+                    hooks.done(&job);
+                    continue;
+                };
+                dispatch_tx
+                    .try_send(DispatchJob {
+                        dispatch,
+                        replay_key: None,
+                    })
+                    .is_ok()
+            };
+            // a full queue keeps the job in the file for the next start
+            log(
+                "accepted",
+                json!({"kind": "resumed", "command": job.command, "key": job.key, "state": if queued { "queued" } else { "busy" }}),
+            );
+        }
         let bridge = Arc::new(Self {
             allow,
             ctx,
@@ -143,7 +197,7 @@ impl Bridge {
             release_tx,
             dispatch_tx,
             wiki_tx,
-            wiki_pending: Mutex::new(HashSet::new()),
+            wiki_pending: Mutex::new(wiki_pending),
             pending: Mutex::new(HashSet::new()),
             journal: std::sync::OnceLock::new(),
             last: Mutex::new(HashMap::new()),
@@ -238,6 +292,7 @@ impl Bridge {
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
+                bridge.hooks.done(&wiki_job(&repository));
                 match result {
                     Ok(report) => {
                         let held = report["rows"]
@@ -271,6 +326,7 @@ impl Bridge {
                     Ok(hint) => relay.apply(hint).await,
                     Err(error) => Err(error),
                 };
+                bridge.hooks.done(&relay_job(&job.dispatch));
                 match result {
                     Ok(()) => log(
                         "relayed",
@@ -545,18 +601,28 @@ pub async fn handle(bridge: Arc<Bridge>, listener: Arc<str>, request: Request<In
                 if !first {
                     return reply(202, "duplicate");
                 }
-                if bridge
+                // in the file before the worker can take it
+                let job = wiki_job(&dispatch.repository);
+                let refused = if !bridge.hooks.keep(&job) {
+                    Some("the event could not be written down")
+                } else if bridge
                     .wiki_tx
                     .try_send(dispatch.repository.clone())
                     .is_err()
                 {
+                    bridge.hooks.done(&job);
+                    Some("busy")
+                } else {
+                    None
+                };
+                if let Some(why) = refused {
                     bridge
                         .wiki_pending
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&dispatch.repository);
                     release_key(&replay_key);
-                    return reply(503, "busy");
+                    return reply(503, why);
                 }
                 log(
                     "accepted",
@@ -591,7 +657,13 @@ pub async fn handle(bridge: Arc<Bridge>, listener: Arc<str>, request: Request<In
                 job.dispatch.kind,
                 job.dispatch.number,
             );
+            let kept = relay_job(&job.dispatch);
+            if !bridge.hooks.keep(&kept) {
+                release_key(&replay_key);
+                return reply(503, "the event could not be written down");
+            }
             if bridge.dispatch_tx.try_send(job).is_err() {
+                bridge.hooks.done(&kept);
                 release_key(&replay_key);
                 return reply(503, "busy");
             }

@@ -59,6 +59,7 @@ struct Rig {
     http: Client,
     _stop: watch::Sender<bool>,
     _placement: tempfile::TempDir,
+    _workers: Option<server::Workers>,
 }
 
 impl Rig {
@@ -90,13 +91,26 @@ impl Rig {
             .collect();
         let mut all = vec![("github_token", "ghp_fake"), ("gitlab_token", "glpat_fake")];
         all.extend(pairs);
-        let cfg: Config = serde_json::from_value(json!({
+        // ("journal", path) sets `hook_journal`; ("workers", "off") accepts and runs nothing, as a process that dies does
+        let value = |name: &str| all.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
+        let mut extra = json!({});
+        if let Some(path) = value("journal") {
+            extra["hook_journal"] = json!(path);
+        }
+        if value("wiki").is_some() {
+            extra["wiki"] = json!({"state": "/absent", "key": "/absent", "known_hosts": "/absent"});
+        }
+        let mut document = json!({
             "forge_api": format!("{}/api/v1", w.forge.url), "forge_hosts": ["forge.example.org"], "forge_web": w.forge.url,
             "github": {"api": w.gh.url, "uploads": w.gh.url, "web": format!("{}/web", w.gh.url), "orgs": ["example-fsl"], "min_write_interval_s": 0},
             "gitlab": {"api": format!("{}/api/v4", w.gl.url), "groups": ["example-fsl"]},
             "placement": placement_file.path().join("placement.json"),
-                    }))
-        .unwrap();
+        });
+        document
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let cfg: Config = serde_json::from_value(document).unwrap();
         let recorder = Arc::new(Recorder::default());
         let relay: Option<Arc<dyn cfrg_serve::relay::Relay>> = if all.contains(&("relay", "on")) {
             Some(recorder.clone())
@@ -104,7 +118,12 @@ impl Rig {
             None
         };
         let (bridge, workers) = Bridge::new(cfg, Credentials::from_pairs(&all), relay).unwrap();
-        bridge.run_workers(workers);
+        let workers = if value("workers") == Some("off") {
+            Some(workers)
+        } else {
+            bridge.run_workers(workers);
+            None
+        };
         let (stop_tx, stop_rx) = watch::channel(false);
         let mut urls = vec![];
         for name in ["internal", "public"] {
@@ -135,6 +154,7 @@ impl Rig {
             http: Client::new(),
             _stop: stop_tx,
             _placement: placement_file,
+            _workers: workers,
         }
     }
 
@@ -1033,4 +1053,83 @@ async fn the_intent_is_written_before_the_202_and_a_journal_failure_answers_503(
         keep.open_intents().unwrap(),
         vec![(rig.w.repo.clone(), rig.w.tag.clone())]
     );
+}
+
+fn kept_in(journal: &std::path::Path) -> usize {
+    let bytes = std::fs::read(journal).unwrap();
+    serde_json::from_slice::<Value>(&bytes)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+async fn journaled_rig(journal: &str, workers: &str) -> Rig {
+    Rig::with(
+        &[
+            ("hmac_forgejo", "s3cret"),
+            ("relay", "on"),
+            ("wiki", "on"),
+            ("journal", journal),
+            ("workers", workers),
+        ],
+        None,
+    )
+    .await
+}
+
+async fn forgejo_event(rig: &Rig, event: &str, body: &Value) -> (u16, String) {
+    let body = body.to_string().into_bytes();
+    let headers = [
+        (
+            "x-forgejo-signature",
+            hex::encode(hmac_of(b"s3cret", &[&body])),
+        ),
+        ("x-forgejo-event", event.to_owned()),
+    ];
+    rig.post(&rig.internal, "/hooks/forgejo", &headers, &body)
+        .await
+}
+
+#[tokio::test]
+async fn a_relay_dispatch_and_a_wiki_hint_accepted_and_not_done_run_after_the_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("journal.json");
+    let path = journal.to_str().unwrap();
+    let comment = json!({"action": "deleted", "repository": {"id": 8}, "issue": {"number": 2}, "comment": {"id": 31}});
+
+    let first = journaled_rig(path, "off").await;
+    assert_eq!(
+        forgejo_event(&first, "issue_comment", &comment).await.0,
+        202
+    );
+    let wiki = json!({"action": "edited", "repository": {"id": 8}});
+    assert_eq!(forgejo_event(&first, "wiki", &wiki).await.0, 202);
+    assert_eq!(kept_in(&journal), 2, "written before the answer");
+    drop(first);
+
+    let second = journaled_rig(path, "on").await;
+    let sent = second.dispatched(1).await;
+    assert_eq!(
+        sent[0].action,
+        HintAction::CommentDeleted { comment_id: 31 }
+    );
+    for _ in 0..200 {
+        if kept_in(&journal) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(kept_in(&journal), 0);
+}
+
+#[tokio::test]
+async fn a_dispatch_that_cannot_be_written_down_is_not_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join("absent/journal.json");
+    let rig = journaled_rig(journal.to_str().unwrap(), "on").await;
+    let body = json!({"action": "opened", "repository": {"id": 8}, "issue": {"number": 2}});
+    assert_eq!(forgejo_event(&rig, "issues", &body).await.0, 503);
+    let wiki = json!({"action": "edited", "repository": {"id": 8}});
+    assert_eq!(forgejo_event(&rig, "wiki", &wiki).await.0, 503);
 }

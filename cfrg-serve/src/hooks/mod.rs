@@ -6,7 +6,9 @@
 //! copy or gate backlog never holds a published release back (or loses it with the pod), and so has `place`, which talks to
 //! every copy service and must not hold the git copy of the next push back. A job already queued for the same
 //! key is dropped as a duplicate. One attempt per event (R30): nothing is retried; the next event, or the daily drift run, repairs a failure.
-//! With `hook_journal` a restart is no lost attempt: a job that had not ended is queued again at start.
+//! With `hook_journal` a restart is no lost attempt: a job that had not ended is queued again at start. A job ends when its
+//! command returns an exit code, good or bad; a command killed by a signal has not ended. The relay dispatches and the wiki
+//! hints of `server` are written in the same journal and run again the same way.
 use crate::server::{log, Bridge};
 use http::HeaderMap;
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,10 @@ pub mod place;
 pub mod rebasered;
 pub mod replicate;
 pub mod store;
+
+/// The journal's names for the work `server` queues itself; neither is a `hook_commands` key.
+pub(crate) const RELAY: &str = "relay";
+pub(crate) const WIKI: &str = "wiki";
 
 /// One unit of work: run `hook_commands[command]` with `args` appended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,8 +179,14 @@ impl Queue {
     }
 
     /// Reads the journal and queues what it holds, the same keys merged; `commands` are the configured ones (a kept job of
-    /// another command is dropped, one log line). Called once, before the first event is accepted.
-    pub fn resume<'a>(&self, path: &Path, commands: impl Iterator<Item = &'a String>) {
+    /// another command is dropped, one log line). Jobs of the names in `served` are returned for the caller to queue.
+    /// Called once, before the first event is accepted.
+    pub fn resume<'a>(
+        &self,
+        path: &Path,
+        commands: impl Iterator<Item = &'a String>,
+        served: &[&'static str],
+    ) -> Vec<Job> {
         let found: Vec<Kept> = match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 log(
@@ -196,6 +208,7 @@ impl Queue {
         // once per process and bounded by the configuration: the static lifetime `Job` wants
         let commands: Vec<&'static str> = commands
             .map(|c| &*Box::leak(c.clone().into_boxed_str()))
+            .chain(served.iter().copied())
             .collect();
         let mut jobs: Vec<Job> = Vec::new();
         for kept in found {
@@ -219,7 +232,9 @@ impl Queue {
         }
         *self.journal.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((path.to_owned(), jobs.iter().map(Kept::from).collect()));
-        for job in jobs {
+        let (own, hooks): (Vec<Job>, Vec<Job>) =
+            jobs.into_iter().partition(|j| served.contains(&j.command));
+        for job in hooks {
             let (command, key) = (job.command, job.key.clone());
             let id = format!("{command}/{key}");
             self.pending
@@ -238,6 +253,7 @@ impl Queue {
                 json!({"kind": "resumed", "command": command, "key": key, "state": state}),
             );
         }
+        own
     }
 
     /// Takes one entry of this job out of the journal: its command has ended, or it was never queued.
@@ -258,7 +274,7 @@ impl Queue {
     }
 
     /// Writes the job down; `false` when a configured journal cannot be written, so that nothing is answered "accepted".
-    fn keep(&self, job: &Job) -> bool {
+    pub(crate) fn keep(&self, job: &Job) -> bool {
         let mut journal = self.journal.lock().unwrap_or_else(|e| e.into_inner());
         let Some((path, jobs)) = journal.as_mut() else {
             return true;

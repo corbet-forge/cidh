@@ -20,6 +20,32 @@ pub struct Dispatch {
 }
 
 impl Dispatch {
+    /// The five fields as `hook_journal` keeps them, and back.
+    pub(crate) fn args(&self) -> Vec<String> {
+        vec![
+            self.forge.as_str().to_owned(),
+            self.repository.clone(),
+            self.kind.to_owned(),
+            self.number.to_string(),
+            self.action.clone(),
+        ]
+    }
+
+    pub(crate) fn from_args(args: &[String]) -> Option<Self> {
+        let [forge, repository, kind, number, action] = args else {
+            return None;
+        };
+        Some(Self {
+            forge: [Forge::Forgejo, Forge::Github, Forge::Gitlab]
+                .into_iter()
+                .find(|f| f.as_str() == forge)?,
+            repository: repository.clone(),
+            kind: ["issue", "contribution"].into_iter().find(|k| k == kind)?,
+            number: number.parse().ok()?,
+            action: action.clone(),
+        })
+    }
+
     /// The workflow inputs: exactly five strings.
     pub fn inputs(&self) -> BTreeMap<&'static str, String> {
         BTreeMap::from([
