@@ -3,7 +3,7 @@
 //! Redirects are followed by hand so that a redirect to another host (a provider's object store) never carries our
 //! credential. A rate limit is an error, not a retry: the caller stops the copy.
 use reqwest::{header::HeaderMap, header::HeaderName, header::HeaderValue, Body, Client, Method};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
@@ -207,7 +207,28 @@ impl Api {
         extra: &[(&str, &str)],
     ) -> Result<Response, ApiError> {
         let label = format!("{method} {}", path.split('?').next().unwrap_or(path));
-        let response = self.open(method, path, payload, extra).await?;
+        // A gateway error on a read is the provider's passing trouble: it is asked again after each pause before it
+        // counts (the pauses of the native step's read retries). A write is never repeated.
+        let mut pauses = [2, 4, 8, 16].into_iter();
+        let read = method == Method::GET;
+        let response = loop {
+            if !read {
+                break self.open(method, path, payload, extra).await?;
+            }
+            let response = self
+                .open(method.clone(), path, Payload::None, extra)
+                .await?;
+            match pauses.next() {
+                Some(seconds) if matches!(response.status().as_u16(), 502..=504) => {
+                    super::log(
+                        "read-retry",
+                        json!({"request": label, "status": response.status().as_u16(), "after_seconds": seconds}),
+                    );
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                }
+                _ => break response,
+            }
+        };
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let body = response.bytes().await.map_err(io)?;

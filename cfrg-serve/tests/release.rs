@@ -64,6 +64,16 @@ async fn credential_does_not_follow_a_redirect_to_the_object_store() {
 }
 
 #[tokio::test]
+async fn a_gateway_error_on_a_read_is_asked_again_and_the_release_still_arrives() {
+    let w = World::new().await;
+    w.st.lock().unwrap().l_bad_gateway = 2;
+    let out = w.sync(false).await;
+    assert_eq!(out.exit, 0, "{out:?}");
+    assert_eq!(statuses(&out), ["synced", "synced"]);
+    assert_eq!(w.st.lock().unwrap().l_bad_gateway, 0);
+}
+
+#[tokio::test]
 async fn plan_writes_nothing() {
     let w = World::new().await;
     let out = w.sync(true).await;

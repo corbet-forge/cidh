@@ -177,6 +177,8 @@ impl GAsset {
 }
 
 pub struct State {
+    /// How many GitLab reads still answer 502 before the provider is well again.
+    pub l_bad_gateway: u32,
     pub tag: String,
     pub files: BTreeMap<String, Vec<u8>>,
     pub served: BTreeMap<String, Vec<u8>>,
@@ -281,6 +283,7 @@ impl World {
             g_next: 100,
             g_truncate: false,
             l_tags: HashMap::from([(tag.clone(), COMMIT.to_owned())]),
+            l_bad_gateway: 0,
             l_builds: "disabled".into(),
             l_files: BTreeMap::new(),
             l_release: None,
@@ -524,6 +527,10 @@ fn gitlab(st: &Arc<Mutex<State>>, r: &Req) -> Resp {
     let m = r.method.as_str();
     let p = r.path.as_str();
     let tag = st.tag.clone();
+    if m == "GET" && st.l_bad_gateway > 0 {
+        st.l_bad_gateway -= 1;
+        return json_resp(502, json!({"message": "Bad Gateway"}));
+    }
     if let Some(seconds) = st.l_wait {
         let mut answer = json_resp(429, json!({"message": "Too Many Requests"}));
         answer.headers = vec![("Retry-After".into(), seconds.to_string())];
