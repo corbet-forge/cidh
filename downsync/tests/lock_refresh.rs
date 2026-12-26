@@ -71,6 +71,13 @@ impl Http for Fake {
                 .push(String::from_utf8_lossy(b).into_owned());
         }
         match self.routes.get(&key) {
+            // a file a repository does not have: the forge answers 404
+            None if r.url.contains("/raw/") => Ok(Response {
+                status: 404,
+                headers: Vec::new(),
+                body: Vec::new(),
+                url: r.url.clone(),
+            }),
             None => Err(cidf::Error::Transport {
                 kind: cidf::TransportKind::Connect,
                 detail: "no route".into(),
@@ -324,7 +331,7 @@ fn t2_a_repository_without_a_cargo_toml_is_not_a_crate() {
     assert!(r.fake.posts().is_empty());
     assert!(all_log(&rn).contains("not a crate"), "{}", all_log(&rn));
     assert!(
-        all_log(&rn).contains("no Cargo.toml on main (000)"),
+        all_log(&rn).contains("no Cargo.toml on main (404)"),
         "{}",
         all_log(&rn)
     );
@@ -655,4 +662,27 @@ fn a_request_that_cannot_be_read_stays_and_the_run_fails() {
     assert!(r.spool.join("r1").exists());
     std::fs::remove_dir_all(&r.spool).unwrap();
     assert_eq!(run_spool(&r, None).status, 1);
+}
+
+#[test]
+fn a_lock_that_cannot_be_read_and_a_refused_dispatch_fail_the_run() {
+    let base = run_spool_of(&[]);
+    assert_eq!(base.0, 0);
+    for part in ["/raw/Cargo.lock", "/dispatches"] {
+        let (status, log) = run_spool_of(&[part]);
+        assert_eq!(status, 1, "{part}: {log}");
+    }
+}
+
+/// One release request with every route whose key holds one of `broken` answering 500.
+fn run_spool_of(broken: &[&str]) -> (i32, String) {
+    let mut r = rig();
+    for (key, answer) in &mut r.fake.routes {
+        if broken.iter().any(|part| key.contains(part)) {
+            *answer = (500, String::new());
+        }
+    }
+    ask(&r, "r1", "o/pkg v1.2.0");
+    let rn = run_spool(&r, None);
+    (rn.status, all_log(&rn))
 }

@@ -158,7 +158,10 @@ fn owed(forge: &Forge, paths: &Paths, downstream: &str) -> Result<Owed, String> 
         ))
         .map_err(|s| format!("the commits of {upstream} are unreadable (HTTP {s})"))?;
     let mut green = None;
-    for commit in commits.as_array().map(Vec::as_slice).unwrap_or_default() {
+    let commits = commits
+        .as_array()
+        .ok_or_else(|| format!("the commits of {upstream} are not a list"))?;
+    for commit in commits {
         let sha = commit["sha"].as_str().unwrap_or_default();
         if !names::commit(sha) {
             return Err(format!("{upstream} named no commit"));
@@ -267,7 +270,10 @@ fn not_handed_over(forge: &Forge, repo: &str, since: i64) -> Result<Missed, Stri
         ))
         .map_err(|s| format!("the releases are unreadable (HTTP {s})"))?;
     let mut missed = Missed::default();
-    for release in releases.as_array().map(Vec::as_slice).unwrap_or_default() {
+    let releases = releases
+        .as_array()
+        .ok_or_else(|| "the releases are not a list".to_string())?;
+    for release in releases {
         let tag = release["tag_name"].as_str().unwrap_or_default();
         if release["draft"].as_bool() == Some(true) || !code_release_tag(tag) {
             continue;
@@ -324,16 +330,25 @@ pub fn run(t: &Transports, paths: &Paths, hours: Option<String>, dry: bool, o: &
     else {
         return 1;
     };
-    let token = |name: &str| {
-        std::fs::read_to_string(credentials.join(name))
-            .unwrap_or_default()
-            .trim_end_matches('\n')
-            .to_string()
+    // A token that is not there is none; one that cannot be read is a fault.
+    let token = |name: &str| match std::fs::read_to_string(credentials.join(name)) {
+        Ok(text) => Ok(text.trim_end_matches('\n').to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!(
+            "catch-up: the credential {name} cannot be read: {e}"
+        )),
+    };
+    let tokens = match (token("dispatch_token"), token("FORGEJO_TOKEN")) {
+        (Ok(dispatch), Ok(read)) => [dispatch, read],
+        (Err(e), _) | (_, Err(e)) => {
+            o.log_err_raw(&e);
+            return 1;
+        }
     };
     let forge = Forge {
         http: &*t.dispatch,
         api: &paths.api,
-        tokens: [token("dispatch_token"), token("FORGEJO_TOKEN")],
+        tokens,
     };
     drop(private);
     if forge.tokens[0].is_empty() {

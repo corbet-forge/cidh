@@ -304,3 +304,15 @@ fn an_old_release_a_draft_and_a_running_release_are_not_reported() {
     );
     assert_eq!(code, 0, "{out}{err}");
 }
+
+#[test]
+fn an_answer_that_is_no_list_is_not_an_empty_one() {
+    for (name, route) in [
+        ("commits-object", ("/commits?sha=main", 200, "{}")),
+        ("releases-object", ("/releases?", 200, "{}")),
+    ] {
+        let (code, _, err, _) = run(name, forge(&[route, HANDED]));
+        assert_eq!(code, 1, "{name}: {err}");
+        assert!(err.contains("not a list"), "{name}: {err}");
+    }
+}

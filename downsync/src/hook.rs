@@ -478,8 +478,7 @@ pub fn lockrefresh(
             return 1;
         }
     };
-    lock_refresh::handle_one(http, &cfg, &args[0], &args[1], o);
-    0
+    i32::from(!lock_refresh::handle_one(http, &cfg, &args[0], &args[1], o))
 }
 
 /// The `lock-refresh` spool command: handle every request in `RELEASE_LOCK_REFRESH_SPOOL` once each. Its API

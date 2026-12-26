@@ -244,15 +244,23 @@ fn lock_depends(lock: &str, repo_name: &str, crates: &[String]) -> bool {
         .any(|c| lock.contains(&format!("name = \"{c}\"")))
 }
 
-/// Handle one `OWNER/REPO TAG` request: dispatch the lock refresh in every dependent, up to the cap.
-pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &str, o: &mut Out) {
+/// Handle one `OWNER/REPO TAG` request: dispatch the lock refresh in every dependent, up to the cap. `false`
+/// when something could not be listed, read or dispatched, so a dependent may have been left out; nothing is
+/// repeated.
+pub fn handle_one(
+    http: &dyn Http,
+    cfg: &LockRefreshConfig,
+    repo: &str,
+    tag: &str,
+    o: &mut Out,
+) -> bool {
     if !valid_repo(repo) {
         log(o, "refused: the repository name has an unexpected shape");
-        return;
+        return true;
     }
     if !names::tag(tag) {
         log(o, "refused: the tag has an unexpected shape");
-        return;
+        return true;
     }
     let repo_name = repo.split_once('/').map(|(_, n)| n).unwrap_or(repo);
     let token = token(cfg);
@@ -266,7 +274,7 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
                 o,
                 &format!("{repo} {tag}: the repositories could not be listed; nothing dispatched"),
             );
-            return;
+            return false;
         }
     };
     let Some(branch) = repos
@@ -280,7 +288,7 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
                 "{repo} {tag}: the credential does not see this repository; nothing dispatched"
             ),
         );
-        return;
+        return true;
     };
     let (code, _) = send(
         http,
@@ -289,20 +297,30 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
         token,
         None,
     );
-    if code != "200" {
+    if code == "404" {
         log(
             o,
             &format!(
                 "{repo} {tag}: no Cargo.toml on {branch} ({code}): not a crate, nothing to refresh"
             ),
         );
-        return;
+        return true;
+    }
+    if code != "200" {
+        log_err(
+            o,
+            &format!(
+                "{repo} {tag}: Cargo.toml on {branch} unreadable ({code}); nothing dispatched"
+            ),
+        );
+        return false;
     }
     let (crates, package) = catalog_crates(&cfg.catalog, repo);
 
     // 2. the dependents, 3. the dispatch, 4. the cap
     let mut dispatched = 0usize;
     let mut skipped = 0usize;
+    let mut complete = true;
     for (cand, cbranch) in &repos {
         if cand == repo {
             continue;
@@ -314,7 +332,15 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
             token,
             None,
         );
+        if code == "404" {
+            continue;
+        }
         if code != "200" {
+            log_err(
+                o,
+                &format!("{repo} {tag}: {cand}: Cargo.lock unreadable ({code}): not dispatched"),
+            );
+            complete = false;
             continue;
         }
         let lock = String::from_utf8_lossy(&body);
@@ -358,16 +384,20 @@ pub fn handle_one(http: &dyn Http, cfg: &LockRefreshConfig, repo: &str, tag: &st
                     cfg.workflow
                 ),
             ),
-            _ => log(
-                o,
-                &format!("{repo} {tag}: {cand}: dispatch HTTP {code} (not repeated)"),
-            ),
+            _ => {
+                log(
+                    o,
+                    &format!("{repo} {tag}: {cand}: dispatch HTTP {code} (not repeated)"),
+                );
+                complete = false;
+            }
         }
     }
     log(
         o,
         &format!("{repo} {tag}: {dispatched} dependent(s) dispatched, {skipped} over the cap"),
     );
+    complete
 }
 
 /// The spool runner: handle every request in `spool_dir` once, in sorted order. Each file is deleted as it is
@@ -403,7 +433,11 @@ pub fn run_spool(http: &dyn Http, cfg: &LockRefreshConfig, spool_dir: &Path, o: 
         let _ = fs::remove_file(&path); // handled once
         count += 1;
         match (repo, tag) {
-            (Some(repo), Some(tag)) => handle_one(http, cfg, repo, tag, o),
+            (Some(repo), Some(tag)) => {
+                if !handle_one(http, cfg, repo, tag, o) {
+                    status = 1;
+                }
+            }
             _ => log(o, "a request without a repository and a tag was dropped"),
         }
     }
