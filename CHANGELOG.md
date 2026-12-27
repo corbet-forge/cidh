@@ -9,6 +9,7 @@ All notable changes are recorded here. The format follows
 ### Fixed
 - `cfrg-serve` release upload: a read the provider answers with 502, 503 or 504 is asked again (after 2, 4, 8 and
   16 s) before the copy counts as failed. Writes are not repeated.
+- `cidh-downsync handoff`: its ssh sends keepalives (30 s, 4 unanswered end it), so a dead connection no longer hangs.
 
 ## [0.5.8]
 

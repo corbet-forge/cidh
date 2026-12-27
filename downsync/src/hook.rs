@@ -342,6 +342,11 @@ pub fn ssh_args(paths: &Paths, key: &Path) -> Vec<String> {
         "HostKeyAlgorithms=ssh-ed25519".into(),
         "-o".into(),
         "ConnectTimeout=20".into(),
+        // ssh itself ends a dead connection, a slow one goes on
+        "-o".into(),
+        "ServerAliveInterval=30".into(),
+        "-o".into(),
+        "ServerAliveCountMax=4".into(),
         paths.target.clone(),
     ]
 }
@@ -519,4 +524,21 @@ pub fn lock_refresh_spool(
         }
     };
     lock_refresh::run_spool(http, &cfg, &spool, o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handoff_ssh_sends_keepalives_and_the_target_stays_last() {
+        let paths = Paths::from_lookup(&|_| None);
+        let args = ssh_args(&paths, Path::new("/work/handoff-key"));
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(" -o ServerAliveInterval=30 -o ServerAliveCountMax=4 "),
+            "{joined}"
+        );
+        assert_eq!(args.last(), Some(&paths.target));
+    }
 }
