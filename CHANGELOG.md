@@ -6,6 +6,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.9]
+
 ### Fixed
 - `cfrg-serve` release upload: a read the provider answers with 502, 503 or 504 is asked again (after 2, 4, 8 and
   16 s) before the copy counts as failed. Writes are not repeated.

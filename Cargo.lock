@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "cfrg-serve"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "cfrgh"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "cfrgf",
  "cfrgl",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-downsync"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "cidf",
  "getrandom 0.4.4",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-events"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "rcgen",
  "rustls",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "cidh-relay"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "cevt 0.1.0 (git+https://git.corbet.ch/corbet-infra/chqe.git?branch=main)",
  "hmac 0.13.0",
