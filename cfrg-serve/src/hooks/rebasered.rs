@@ -1,9 +1,10 @@
 //! `/hooks/rebasered`: rebase the red, behind Renovate pull requests of ONE repository, and run Renovate for its
 //! green automerge pull requests, when that repository's state changed instead of twice an hour for all of them.
 //!
-//! A red run of a `renovate/` pull request (`action_run_failure`, the same payload) plans a pass too: that proposal is no
-//! longer under way, so the next one of the repository may be made now instead of at the next green run or daily pass. No
-//! other red run plans anything.
+//! Every red run (`action_run_failure`, the same payload) plans a pass too. A `renovate/` proposal that failed is no longer under way, so the next one may be
+//! made now. And the pass starts again the jobs that were lost with their machine (workloads renovate-rebase-red, fourth duty): such a job makes its run red,
+//! whatever its branch, and no other event follows it. Whether a job was lost is the runner desk's to say, so it cannot be filtered here; the command that
+//! records the event drops a repository that has neither a proposal nor the desk.
 //!
 //! Forgejo webhook events `action_run_success` and `push` to the repository's default branch (the base moved, so a PR may
 //! now be behind). A green run starts a pass only if it can have changed what the pass acts on: a run of the default branch
@@ -87,13 +88,7 @@ pub fn plan(headers: &HeaderMap, payload: &Value) -> Option<Job> {
             (repo, _, true) => repo,
             _ => return None,
         },
-        "action_run_failure" => {
-            let run = &payload["run"];
-            if !run["prettyref"].as_str()?.starts_with('#') || !renovate_pull_request_run(run) {
-                return None;
-            }
-            run["repository"]["full_name"].as_str()?
-        }
+        "action_run_failure" => payload["run"]["repository"]["full_name"].as_str()?,
         "push" if default_branch_push(payload) => payload["repository"]["full_name"].as_str()?,
         _ => return None,
     };
@@ -197,22 +192,21 @@ mod tests {
     }
 
     #[test]
-    fn a_red_run_plans_only_for_a_renovate_pull_request_of_the_repository_itself() {
-        let pr = |head: &str, from: &str| json!({"pull_request": {"head": {"ref": head, "repo": {"full_name": from}}, "base": {"repo": {"full_name": "o/r"}}}});
-        let red = |p: &Value| plan(&h("action_run_failure"), p);
-        let job = red(&green("pull_request", "#7", Some(pr("renovate/x", "o/r")))).unwrap();
-        assert_eq!(
-            (job.command, job.key.as_str(), job.args),
-            ("rebasered", "o/r", vec!["o/r".to_owned()])
-        );
-        for none in [
-            green("pull_request", "#7", Some(pr("feature/x", "o/r"))),
-            green("pull_request", "#7", Some(pr("renovate/x", "fork/r"))),
+    fn every_red_run_plans_its_repository() {
+        // of any branch: a job lost with its machine is started again by the pass, and no other event follows its red run
+        let pr = |head: &str| json!({"pull_request": {"head": {"ref": head, "repo": {"full_name": "o/r"}}, "base": {"repo": {"full_name": "o/r"}}}});
+        for run in [
+            green("pull_request", "#7", Some(pr("renovate/x"))),
+            green("pull_request", "#7", Some(pr("feature/x"))),
             green("push", "main", Some(pushed("refs/heads/main"))),
             green("push", "v1", Some(pushed("refs/tags/v1"))),
         ] {
-            assert!(red(&none).is_none(), "{none}");
-            assert!(filtered(&h("action_run_failure"), &none).is_none());
+            let job = plan(&h("action_run_failure"), &run).unwrap();
+            assert_eq!(
+                (job.command, job.key.as_str(), job.args),
+                ("rebasered", "o/r", vec!["o/r".to_owned()])
+            );
+            assert!(filtered(&h("action_run_failure"), &run).is_none());
         }
     }
 
