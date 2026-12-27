@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "cevt"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-infra/chqe.git?branch=main#e8725db328900ab4fd1eaaa1bd9270631dccf50b"
+source = "git+https://git.corbet.ch/corbet-infra/chqe.git?branch=main#b5c609dff7f321c49fec70ba57f1ec8df26a5e92"
 dependencies = [
  "rustix",
  "serde",
@@ -298,7 +298,7 @@ dependencies = [
 [[package]]
 name = "cfrg-relay"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#f88aa6ec44a405da5fbe4608a2b969410daaba9a"
+source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#4a709ada096f7658c789950c21a8266c288517af"
 dependencies = [
  "cfgj",
  "cfrgf",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "cfrgi"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#f88aa6ec44a405da5fbe4608a2b969410daaba9a"
+source = "git+https://git.corbet.ch/corbet-forge/cidi?branch=main#4a709ada096f7658c789950c21a8266c288517af"
 dependencies = [
  "base64 0.23.1",
  "cfrgf",
@@ -672,7 +672,7 @@ dependencies = [
 [[package]]
 name = "cqlt"
 version = "0.1.0"
-source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#cb2917946574943c39b8bdb4ab421e66754b54a1"
+source = "git+https://git.corbet.ch/corbet-forge/cidc?branch=main#d957215bfc1fca81c95d880f9fa8aa894dd51f24"
 dependencies = [
  "serde",
  "serde_json",
