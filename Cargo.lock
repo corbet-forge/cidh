@@ -422,7 +422,7 @@ dependencies = [
 [[package]]
 name = "cfrgp"
 version = "0.5.5"
-source = "git+https://git.corbet.ch/corbet-forge/cidp?branch=main#793ed928006f7d7fa6a56d92231a5f3dd56ee3c6"
+source = "git+https://git.corbet.ch/corbet-forge/cidp?branch=main#b9a8d5baec4f266ebe4b2c78128dd149f4a6c202"
 dependencies = [
  "cfrgf",
  "cfrgg",
