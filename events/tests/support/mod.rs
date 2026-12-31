@@ -97,7 +97,9 @@ fn serve<S: Read + Write>(
 /// A throwaway CA and a server certificate for 127.0.0.1 signed by it, made in memory: the CA's PEM file written to
 /// `dir` (what a pod finds as `ca.crt`), the chain and the key of the server as PEM bytes.
 pub fn throwaway_ca(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>, Vec<u8>) {
-    use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, KeyUsagePurpose, SanType};
+    use rcgen::{
+        BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose, SanType,
+    };
     std::fs::create_dir_all(dir).unwrap();
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
@@ -109,7 +111,8 @@ pub fn throwaway_ca(dir: &std::path::Path) -> (std::path::PathBuf, Vec<u8>, Vec<
     srv_params
         .subject_alt_names
         .push(SanType::IpAddress("127.0.0.1".parse().unwrap()));
-    let srv = srv_params.signed_by(&srv_key, &ca, &ca_key).unwrap();
+    let issuer = Issuer::from_params(&ca_params, &ca_key);
+    let srv = srv_params.signed_by(&srv_key, &issuer).unwrap();
     let path = dir.join("ca.crt");
     std::fs::write(&path, ca.pem()).unwrap();
     (
