@@ -1741,12 +1741,12 @@ fn command_needs_its_credentials_and_exits_3_on_drift() {
 fn hook_enrolls_installed_and_prunes() {
     let rig = unit_rig();
     let paths = hook_paths(&rig);
-    // The hook's run() reads FORGEJO_URL/DOWNSYNC_FORGE_API from the process env via Paths (api is set),
-    // and credentials from the credentials directory.
+    // The credentials come from the credentials directory: the hook's own environment is empty.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = hook::enroll_hook(
         rig.world.clone() as Arc<dyn Http>,
         &paths,
+        &|_| None,
         &[APP.to_string()],
         &mut downsync::dispatch::Out {
             out: &mut out,
@@ -1774,6 +1774,7 @@ fn hook_prune_still_runs_when_apply_fails() {
     let status = hook::enroll_hook(
         rig.world.clone() as Arc<dyn Http>,
         &paths,
+        &|_| None,
         &[APP.to_string()],
         &mut downsync::dispatch::Out {
             out: &mut out,
@@ -1790,6 +1791,7 @@ fn hook_prune_still_runs_when_apply_fails() {
     let status = hook::enroll_hook(
         rig.world.clone() as Arc<dyn Http>,
         &paths,
+        &|_| None,
         &[APP.to_string()],
         &mut downsync::dispatch::Out {
             out: &mut out2,
@@ -1814,6 +1816,7 @@ fn hook_refuses_without_required_settings_before_any_call() {
     let status = hook::enroll_hook(
         rig.world.clone() as Arc<dyn Http>,
         &paths,
+        &|_| None,
         &[APP.to_string()],
         &mut downsync::dispatch::Out {
             out: &mut out,
@@ -1834,6 +1837,7 @@ fn hook_refuses_without_a_repository() {
     let status = hook::enroll_hook(
         rig.world.clone() as Arc<dyn Http>,
         &paths,
+        &|_| None,
         &[],
         &mut downsync::dispatch::Out {
             out: &mut out,

@@ -356,7 +356,16 @@ pub fn ssh_args(paths: &Paths, key: &Path) -> Vec<String> {
 /// the receiver no longer holds. Each leg is independent: an `apply` failure never skips the `installed`
 /// write or the `prune`, and a `prune` failure never hides that the `apply` was attempted; exit 1 if either
 /// failed. The credentials are read from the hooks credentials directory.
-pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut Out) -> i32 {
+///
+/// `get` is the hook's own environment (`FORGEJO_URL` and friends), which wins over the credentials directory. It is handed in and not read here, because a
+/// forge job has a `FORGEJO_TOKEN` of its own: a test that read it asked with that one and failed wherever its result did not come from the cache.
+pub fn enroll_hook(
+    http: Arc<dyn Http>,
+    paths: &Paths,
+    get: &dyn Fn(&str) -> Option<String>,
+    args: &[String],
+    o: &mut Out,
+) -> i32 {
     if let Err(e) = paths.require_enroll() {
         o.log_err_raw(&e);
         return 1;
@@ -366,10 +375,6 @@ pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut 
         return 1;
     };
     let repo = repo.clone();
-    let get = |name: &str| -> Option<String> {
-        // The hook's own environment (`FORGEJO_URL` and friends) wins; nothing is compiled in.
-        std::env::var(name).ok().filter(|v| !v.is_empty())
-    };
     let state = paths.state.clone();
     let hosts = paths.forge_hosts.join(",");
     let apply_args: Vec<String> = vec![
@@ -397,7 +402,7 @@ pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut 
     if enroll::run(
         &apply_args,
         http.clone(),
-        &get,
+        get,
         Some(paths.credentials.clone()),
         o.out,
         o.err,
@@ -436,7 +441,7 @@ pub fn enroll_hook(http: Arc<dyn Http>, paths: &Paths, args: &[String], o: &mut 
     if enroll::run(
         &prune_args,
         http,
-        &get,
+        get,
         Some(paths.credentials.clone()),
         o.out,
         o.err,

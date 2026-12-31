@@ -102,7 +102,9 @@ fn main() -> ExitCode {
         }
         "enroll" => match rest.first().map(String::as_str) {
             Some("hook") => {
-                hook::enroll_hook(enroll_client(), &Paths::from_env(), &rest[1..], &mut o)
+                let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+                let paths = Paths::from_env();
+                hook::enroll_hook(enroll_client(), &paths, &get, &rest[1..], &mut o)
             }
             _ => {
                 let get = |name: &str| std::env::var(name).ok();
